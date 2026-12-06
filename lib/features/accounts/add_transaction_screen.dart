@@ -14,12 +14,18 @@ import 'package:account_app/core/models/transaction_item_model.dart';
 import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/profession_model.dart';
 import 'package:account_app/core/models/stock_item_model.dart';
+import 'package:account_app/core/models/worker_payroll_model.dart';
 import 'package:account_app/core/config/professions_config.dart';
 import 'package:account_app/core/services/stock_service.dart';
 import 'package:account_app/core/services/contract_service.dart';
 import 'package:account_app/core/services/worker_payroll_service.dart';
 import 'package:account_app/core/theme/app_theme.dart';
-import 'package:account_app/core/widgets/image_selector_field.dart';
+import 'package:account_app/features/accounts/widgets/contract_installment_form.dart';
+import 'package:account_app/features/accounts/widgets/general_transaction_form.dart';
+import 'package:account_app/features/accounts/widgets/party_settlement_form.dart';
+import 'package:account_app/features/accounts/widgets/transaction_form_sections.dart';
+import 'package:account_app/features/accounts/widgets/worker_payroll_adjustment_form.dart';
+import 'package:account_app/features/accounts/widgets/worker_payment_form.dart';
 import 'package:account_app/core/widgets/app_button.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/constants/quick_bill_constants.dart';
@@ -33,6 +39,7 @@ enum AddTransactionMode {
   partySettlement,
   workerWagePayment,
   contractInstallment,
+  workerPayrollAdjustment,
 }
 
 class AddTransactionScreen extends StatefulWidget {
@@ -44,6 +51,7 @@ class AddTransactionScreen extends StatefulWidget {
   final String? fixedTransactionType;
   final AddTransactionMode mode;
   final String? initialContractId;
+  final WorkerWagePayment? workerWagePaymentToEdit;
 
   const AddTransactionScreen({
     super.key,
@@ -55,20 +63,32 @@ class AddTransactionScreen extends StatefulWidget {
     this.fixedTransactionType,
     this.mode = AddTransactionMode.standard,
     this.initialContractId,
-  });
+    this.workerWagePaymentToEdit,
+  })  : assert(
+          mode != AddTransactionMode.partySettlement ||
+              fixedTransactionType == 'income' ||
+              fixedTransactionType == 'expense',
+        ),
+        assert(
+          mode != AddTransactionMode.workerPayrollAdjustment || account != null,
+        );
 
-  bool get isPartySettlement => mode != AddTransactionMode.standard;
+  bool get isPartySettlement => mode == AddTransactionMode.partySettlement;
   bool get isWorkerWagePayment => mode == AddTransactionMode.workerWagePayment;
   bool get isContractInstallment =>
       mode == AddTransactionMode.contractInstallment;
+  bool get isItemizedMode =>
+      mode == AddTransactionMode.standard ||
+      mode == AddTransactionMode.partySettlement;
+  bool get usesPaymentMethod => mode != AddTransactionMode.standard;
+  bool get usesInventory => mode == AddTransactionMode.standard;
 
   @override
   _AddTransactionScreenState createState() => _AddTransactionScreenState();
 }
 
 class _ItemEntry {
-  final String id =
-      DateTime.now().microsecondsSinceEpoch.toString(); // منفرد آئی ڈی
+  final String id = AppHelpers.generateId();
   final TextEditingController descriptionController = TextEditingController();
   final TextEditingController quantityController =
       TextEditingController(text: '');
@@ -98,6 +118,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   final TextEditingController _referenceNumberController =
       TextEditingController();
   final TextEditingController _dateInputController = TextEditingController();
+  final TextEditingController _noteController = TextEditingController();
   final List<_ItemEntry> _itemEntries = [];
   String? _selectedAccountId;
   String? _selectedContractId;
@@ -106,6 +127,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   String? _professionSyncType; // 'income' or 'expense'
   DateTime _selectedDate = DateTime.now();
   String _selectedPaymentMethod = 'cash';
+  WorkerWagePaymentType _workerWagePaymentType = WorkerWagePaymentType.wage;
+  WorkerPayrollAdjustmentType _workerPayrollAdjustmentType =
+      WorkerPayrollAdjustmentType.deduction;
   List<Account> _accounts = [];
   List<Profession> _professions = [];
   List<String> _allItemNames = [];
@@ -127,7 +151,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
     if (widget.transactionToEdit != null) {
       final t = widget.transactionToEdit!;
-      if (widget.isPartySettlement) {
+      if (widget.usesPaymentMethod) {
         _selectedPaymentMethod = t.paymentMethod;
       }
       _amountController.text = Formatters.formatAmountWithoutCurrency(t.amount);
@@ -166,28 +190,36 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           _itemEntries.add(entry);
           _setupEntryListeners(entry);
         }
-      } else {
+      } else if (widget.isItemizedMode) {
         final entry = _ItemEntry();
-        entry.descriptionController.text = t.description;
-        entry.quantityController.text = t.quantity.toString();
-        entry.rateController.text =
-            Formatters.formatAmountWithoutCurrency(t.amount);
-        entry.totalController.text =
-            Formatters.formatAmountWithoutCurrency(t.amount);
+        if (!widget.isPartySettlement) {
+          entry.descriptionController.text = t.description;
+          entry.quantityController.text = t.quantity.toString();
+          entry.rateController.text =
+              Formatters.formatAmountWithoutCurrency(t.amount);
+          entry.totalController.text =
+              Formatters.formatAmountWithoutCurrency(t.amount);
+        }
         _itemEntries.add(entry);
         _setupEntryListeners(entry);
+      } else {
+        _noteController.text =
+            widget.workerWagePaymentToEdit?.note ?? t.description;
+      }
+      if (widget.workerWagePaymentToEdit != null) {
+        _workerWagePaymentType = widget.workerWagePaymentToEdit!.type;
       }
     } else {
-      _addNewItem();
-      if (widget.isPartySettlement) {
+      if (widget.isItemizedMode) {
+        _addNewItem();
+      } else if (widget.initialDescription != null) {
+        _noteController.text = widget.initialDescription!;
+      }
+
+      if (widget.usesPaymentMethod) {
         if (widget.initialAmount != null) {
           _amountController.text =
               Formatters.formatAmountWithoutCurrency(widget.initialAmount!);
-        }
-        if ((widget.isWorkerWagePayment || widget.isContractInstallment) &&
-            widget.initialDescription != null) {
-          _itemEntries.first.descriptionController.text =
-              widget.initialDescription!;
         }
       } else if (widget.initialDescription != null ||
           widget.initialAmount != null) {
@@ -236,7 +268,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final stockService = Provider.of<StockService>(context, listen: false);
     final requestedStockById = <String, double>{};
     for (final entry in _itemEntries) {
-      if (widget.isPartySettlement) continue;
+      if (!widget.usesInventory) continue;
       final stockItemId = entry.stockItemId;
       if (stockItemId == null) continue;
       final stockItem = stockService.items.firstWhere(
@@ -272,7 +304,14 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     for (final requested in requestedStockById.entries) {
       final stockItem = stockService.items.firstWhere(
         (item) => item.id == requested.key,
+        orElse: () => StockItem(
+          id: '',
+          name: '',
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
       );
+      if (stockItem.id.isEmpty) continue;
       final availableQuantity = stockService.availableStockForTransaction(
         stockItem.id,
         excludingTransactionId: widget.transactionToEdit?.id,
@@ -302,31 +341,79 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           Provider.of<ContractService>(context, listen: false);
       final notificationService =
           Provider.of<NotificationService>(context, listen: false);
-      final note = _itemEntries
-          .map((entry) => entry.descriptionController.text.trim())
-          .where((description) => description.isNotEmpty)
-          .join(', ');
+      final note = _noteController.text.trim();
 
       if (widget.isWorkerWagePayment) {
         final payrollService =
             Provider.of<WorkerPayrollService>(context, listen: false);
-        final transaction = await payrollService.addWagePayment(
-          workerId: _selectedAccountId!,
-          amount: amount,
-          note: note,
-          contractId: _selectedContractId,
-          contractService: contractService,
-          databaseService: databaseService,
-          date: _selectedDate,
-          paymentMethod: _selectedPaymentMethod,
-        );
+        final paymentToEdit = widget.workerWagePaymentToEdit;
+        final transaction = paymentToEdit == null
+            ? await payrollService.addWagePayment(
+                workerId: _selectedAccountId!,
+                amount: amount,
+                note: note,
+                contractId: _selectedContractId,
+                contractService: contractService,
+                databaseService: databaseService,
+                date: _selectedDate,
+                paymentMethod: _selectedPaymentMethod,
+                type: _workerWagePaymentType,
+              )
+            : await payrollService.editWagePayment(
+                payment: paymentToEdit,
+                amount: amount,
+                note: note,
+                type: _workerWagePaymentType,
+                contractId: _selectedContractId,
+                date: _selectedDate,
+                contractService: contractService,
+                databaseService: databaseService,
+              );
         if (!mounted) return;
-        final worker = databaseService.getAccount(transaction.accountId);
+        if (_workerWagePaymentType == WorkerWagePaymentType.bonus) {
+          AppToast.success(
+            context,
+            paymentToEdit != null
+                ? (isUrdu ? 'بونس اپڈیٹ ہو گیا' : 'Bonus updated')
+                : (isUrdu ? 'بونس کا اندراج محفوظ ہو گیا' : 'Bonus recorded'),
+            subtitle: isUrdu
+                ? 'یہ اندراج صرف مزدور کے ریکارڈ میں رہے گا'
+                : 'This stays in the worker payroll record only',
+          );
+          Navigator.pop(context, true);
+          return;
+        }
+
+        final savedTransaction = transaction;
+        if (savedTransaction == null) {
+          throw StateError('Worker payment transaction was not created.');
+        }
+        final worker = databaseService.getAccount(savedTransaction.accountId);
         final hasWorkerPhone = worker != null && worker.phone.trim().isNotEmpty;
+        final paymentLabel = switch (_workerWagePaymentType) {
+          WorkerWagePaymentType.wage => isUrdu ? 'مزدوری' : 'Wage payment',
+          WorkerWagePaymentType.advance => isUrdu ? 'ایڈوانس' : 'Advance',
+          WorkerWagePaymentType.bonus => isUrdu ? 'بونس' : 'Bonus',
+        };
+        final savedMessageUrdu = switch (_workerWagePaymentType) {
+          WorkerWagePaymentType.wage => 'مزدوری محفوظ ہو گئی',
+          WorkerWagePaymentType.advance => 'ایڈوانس محفوظ ہو گیا',
+          WorkerWagePaymentType.bonus => 'بونس ادا ہو گیا',
+        };
+        final feedWarningUrdu = switch (_workerWagePaymentType) {
+          WorkerWagePaymentType.wage =>
+            'مزدوری محفوظ؛ سرگرمی فیڈ میں شامل نہیں ہو سکی',
+          WorkerWagePaymentType.advance =>
+            'ایڈوانس محفوظ؛ سرگرمی فیڈ میں شامل نہیں ہو سکی',
+          WorkerWagePaymentType.bonus =>
+            'بونس محفوظ؛ سرگرمی فیڈ میں شامل نہیں ہو سکی',
+        };
         if (hasWorkerPhone) {
           AppToast.success(
             context,
-            isUrdu ? 'مزدوری محفوظ ہو گئی' : 'Wage payment saved',
+            paymentToEdit != null
+                ? (isUrdu ? 'ادائیگی اپڈیٹ ہو گئی' : 'Payment updated')
+                : (isUrdu ? savedMessageUrdu : '$paymentLabel saved'),
             subtitle: isUrdu
                 ? 'مزدور کے کھاتے میں بھی درج ہو رہی ہے'
                 : 'Syncing to the worker ledger in the background',
@@ -335,8 +422,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           AppToast.warning(
             context,
             isUrdu
-                ? 'مزدوری محفوظ؛ سرگرمی فیڈ میں شامل نہیں ہو سکی'
-                : 'Wage payment saved; activity could not be added to the feed',
+                ? feedWarningUrdu
+                : '$paymentLabel saved; activity could not be added to the feed',
             subtitle: hasWorkerPhone
                 ? (isUrdu
                     ? 'سرگرمی دوبارہ شامل کرنے کے لیے محفوظ نہیں ہو سکی'
@@ -357,6 +444,32 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       if (contract == null) {
         throw StateError('The selected contract is unavailable.');
       }
+      if (widget.transactionToEdit != null) {
+        final paymentId = contractService.clientPaymentIdForTransaction(
+          contractId,
+          widget.transactionToEdit!.id,
+        );
+        if (paymentId == null) {
+          throw StateError('The contract installment record is unavailable.');
+        }
+        await contractService.editClientPayment(
+          contractId: contractId,
+          paymentId: paymentId,
+          amount: amount,
+          note: note,
+          databaseService: databaseService,
+          date: _selectedDate,
+          paymentMethod: _selectedPaymentMethod,
+        );
+        if (!mounted) return;
+        AppToast.success(
+          context,
+          isUrdu ? 'قسط اپڈیٹ ہو گئی' : 'Installment updated',
+        );
+        Navigator.pop(context, true);
+        return;
+      }
+
       final existingPaymentIds =
           contract.payments.map((payment) => payment.id).toSet();
       await contractService.addClientPayment(
@@ -389,8 +502,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         AppToast.success(
           context,
           isUrdu
-              ? 'قسط محفوظ ہو گئی اور پارٹی کی سرگرمی فیڈ میں شامل ہو گئی'
-              : 'Installment saved and added to the party activity feed',
+              ? 'قسط محفوظ؛ سرگرمی انٹرنیٹ ملنے پر فیڈ میں شامل ہو گی'
+              : 'Installment saved; activity will be added to the feed when online',
         );
       } else {
         AppToast.warning(
@@ -404,10 +517,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       Navigator.pop(context, true);
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _activeActionType = null;
-      });
       if (error is StateError && widget.isContractInstallment) {
         AppToast.error(
           context,
@@ -421,6 +530,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           isUrdu ? 'ادائیگی محفوظ نہیں ہو سکی' : 'Could not save payment',
           subtitle: error.toString(),
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _activeActionType = null;
+        });
       }
     }
   }
@@ -486,10 +602,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       transaction: transaction,
       recipientPhoneNumber: party.phone,
       notificationService: notificationService,
-      databaseService: databaseService,
       isUrdu: isUrdu,
-      recipientUrdu: 'پارٹی',
-      recipientEnglish: 'party',
       paymentUrdu: 'قسط',
       paymentEnglish: 'Installment',
       activityKind: 'contract_installment',
@@ -510,84 +623,22 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     required Transaction transaction,
     required String recipientPhoneNumber,
     required NotificationService notificationService,
-    required DatabaseService databaseService,
     required bool isUrdu,
-    required String recipientUrdu,
-    required String recipientEnglish,
     required String paymentUrdu,
     required String paymentEnglish,
     String? activityKind,
     String? contractName,
   }) async {
-    try {
-      final cloudSynced =
-          await databaseService.syncTransactionToCloud(transaction);
-      if (!cloudSynced) {
-        final queued =
-            await notificationService.enqueuePendingPartyNotification(
-          transaction: transaction,
-          partyPhoneNumber: recipientPhoneNumber,
-          activityKind: activityKind,
-          contractName: contractName,
-        );
-        return isUrdu
-            ? (queued
-                ? 'سرگرمی انٹرنیٹ ملنے پر فیڈ میں شامل ہو جائے گی'
-                : '$paymentUrdu محفوظ ہے، سرگرمی دوبارہ شامل کرنے کے لیے محفوظ نہیں ہو سکی')
-            : (queued
-                ? 'Activity queued until internet is available'
-                : '$paymentEnglish saved, but its activity could not be queued');
-      }
-
-      final result = await notificationService.notifyPartyByPhone(
-        partyPhoneNumber: recipientPhoneNumber,
-        amount: transaction.amount,
-        transactionType: transaction.type,
-        category: transaction.category,
-        paymentMethod: transaction.paymentMethod,
-        description: transaction.description,
-        items: transaction.items.map((item) => item.toMap()).toList(),
-        receivedAmount: transaction.receivedAmount,
-        pendingAmount: transaction.pendingAmount,
-        transactionId: transaction.id,
-        transactionDate: transaction.date,
-        referenceNumber: transaction.referenceNumber,
-        activityKind: activityKind,
-        contractName: contractName,
-      );
-      switch (result) {
-        case PartyNotificationResult.savedToInbox:
-          return null;
-        case PartyNotificationResult.recipientNotFound:
-          return isUrdu
-              ? '$recipientUrdu کا ایپ اکاؤنٹ نہیں ملا؛ سرگرمی فیڈ میں شامل نہیں ہوئی'
-              : '$recipientEnglish app account not found; activity was not added to the feed';
-        case PartyNotificationResult.sameUser:
-          return isUrdu
-              ? 'یہ آپ کا اپنا نمبر ہے؛ سرگرمی فیڈ میں شامل نہیں ہوئی'
-              : 'This is your own number; activity was not added to the feed';
-        case PartyNotificationResult.notSignedIn:
-          return isUrdu
-              ? 'سائن اِن نہ ہونے کے باعث سرگرمی فیڈ میں شامل نہیں ہوئی'
-              : 'Not signed in; activity was not added to the feed';
-      }
-    } catch (error, stackTrace) {
-      debugPrint('Could not notify the $recipientEnglish: $error');
-      debugPrintStack(stackTrace: stackTrace);
-      final queued = await notificationService.enqueuePendingPartyNotification(
-        transaction: transaction,
-        partyPhoneNumber: recipientPhoneNumber,
-        activityKind: activityKind,
-        contractName: contractName,
-      );
-      return isUrdu
-          ? (queued
-              ? 'سرگرمی قطار میں محفوظ؛ انٹرنیٹ ملنے پر فیڈ میں آ جائے گی'
-              : '$paymentUrdu محفوظ ہے، سرگرمی فیڈ میں شامل نہیں ہو سکی')
-          : (queued
-              ? 'Activity queued for retry'
-              : '$paymentEnglish saved, but activity could not be added to the feed');
-    }
+    final queued = await notificationService.enqueuePendingPartyNotification(
+      transaction: transaction,
+      partyPhoneNumber: recipientPhoneNumber,
+      activityKind: activityKind,
+      contractName: contractName,
+    );
+    if (queued) return null;
+    return isUrdu
+        ? '$paymentUrdu محفوظ ہے، سرگرمی کی قطار میں محفوظ نہیں ہو سکی'
+        : '$paymentEnglish saved, but its activity could not be queued for retry';
   }
 
   void _addNewItem() {
@@ -749,7 +800,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     }
 
     for (final entry in _itemEntries) {
-      if (widget.isPartySettlement) continue;
+      if (!widget.usesInventory) continue;
       final stockItem = _stockItemsByName[
           entry.descriptionController.text.trim().toLowerCase()];
       if (stockItem != null) {
@@ -771,16 +822,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   Widget build(BuildContext context) {
     final languageService = Provider.of<LanguageService>(context);
     final isUrdu = languageService.isUrdu;
-    final fontFamily = isUrdu ? 'NooriNastaleeq' : '';
-    final fontWeight = isUrdu ? FontWeight.bold : FontWeight.normal;
     final isEditing = widget.transactionToEdit != null;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
       appBar: ScreenAppBar(
-        title: isUrdu
-            ? (isEditing ? 'لین دین میں ترمیم' : 'نیا لین دین')
-            : (isEditing ? 'Edit Transaction' : 'New Transaction'),
+        title: _screenTitle(isUrdu, isEditing),
         isUrdu: isUrdu,
       ),
       bottomNavigationBar: SafeArea(
@@ -798,168 +845,218 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
-        child: Column(
-          children: [
-            // 1. Basic Info Card
-            _buildSectionCard(
-              children: [
-                _buildSectionHeader(
-                    isUrdu ? 'بنیادی معلومات' : 'Basic Information',
-                    fontFamily,
-                    isUrdu,
-                    topPadding: 0),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildTextField(
-                        controller: _referenceNumberController,
-                        label: isUrdu ? 'بل نمبر' : 'Bill Number',
-                        isNumber: true,
-                        icon: PhosphorIcons.hash(),
-                        fontFamily: '',
-                        fontWeight: fontWeight,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildEditableDateSelector(
-                          isUrdu, fontFamily, fontWeight),
-                    ),
-                  ],
-                ),
-                if (!widget.isPartySettlement &&
-                    widget.forcedProfession == null &&
-                    _professions.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  _buildProfessionSelectionArea(isUrdu, fontFamily, fontWeight),
-                ],
-              ],
-            ),
-            const SizedBox(height: 4),
-
-            // 2. Items & Total Card
-            _buildSectionCard(
-              children: [
-                _buildSectionHeader(
-                    isUrdu ? 'ایٹمز اور کل رقم' : 'Items & Total Amount',
-                    fontFamily,
-                    isUrdu,
-                    topPadding: 0),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _itemEntries.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 8),
-                  itemBuilder: (context, index) =>
-                      _buildItemRow(index, isUrdu, fontFamily, fontWeight),
-                ),
-                const SizedBox(height: 8),
-                _buildTextField(
-                  controller: _amountController,
-                  label: isUrdu ? 'کل رقم' : 'Grand Total',
-                  isCurrency: true,
-                  icon: PhosphorIcons.wallet(),
-                  fontFamily: fontFamily,
-                  fontWeight: FontWeight.bold,
-                  readOnly: _itemEntries.any((item) =>
-                      item.quantityController.text.trim().isNotEmpty ||
-                      item.subQuantityController.text.trim().isNotEmpty ||
-                      item.rateController.text.trim().isNotEmpty),
-                ),
-                if (widget.isPartySettlement) ...[
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: UrduAwareText(
-                      widget.fixedTransactionType == 'income'
-                          ? (isUrdu ? 'وصولی کا طریقہ' : 'Receipt Method')
-                          : (isUrdu ? 'ادائیگی کا طریقہ' : 'Payment Method'),
-                      style: TextStyle(
-                        fontFamily: fontFamily,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _buildPaymentMethodChip(
-                        value: 'cash',
-                        label: isUrdu ? 'نقد' : 'Cash',
-                        icon: PhosphorIcons.money(),
-                        fontFamily: fontFamily,
-                      ),
-                      _buildPaymentMethodChip(
-                        value: 'bank_transfer',
-                        label: isUrdu ? 'بینک ٹرانسفر' : 'Bank transfer',
-                        icon: PhosphorIcons.bank(),
-                        fontFamily: fontFamily,
-                      ),
-                      _buildPaymentMethodChip(
-                        value: 'mobile_wallet',
-                        label: isUrdu ? 'موبائل والٹ' : 'Mobile wallet',
-                        icon: PhosphorIcons.deviceMobile(),
-                        fontFamily: fontFamily,
-                      ),
-                      _buildPaymentMethodChip(
-                        value: 'cheque',
-                        label: isUrdu ? 'چیک' : 'Cheque',
-                        icon: PhosphorIcons.note(),
-                        fontFamily: fontFamily,
-                      ),
-                    ],
-                  ),
-                  if (widget.isWorkerWagePayment) ...[
-                    const SizedBox(height: 12),
-                    _buildWorkerContractSelector(isUrdu, fontFamily),
-                  ],
-                ],
-              ],
-            ),
-            const SizedBox(height: 4),
-
-            // 3. Attachments Card
-            _buildSectionCard(
-              children: [
-                _buildSectionHeader(
-                    isUrdu ? 'منسلکات' : 'Attachments', fontFamily, isUrdu,
-                    topPadding: 0),
-                ImageSelectorField(
-                  selectedFiles: _billImages,
-                  onFilesChanged: (newList) =>
-                      setState(() => _billImages = newList),
-                  maxTotal: 1,
-                  isVertical: true,
-                  isFullWidth: true,
-                  aspectRatio: 3,
-                ),
-              ],
-            ),
-          ],
-        ),
+        child: _buildModeForm(isUrdu),
       ),
     );
   }
 
+  String _screenTitle(bool isUrdu, bool isEditing) {
+    if (isEditing) {
+      return isUrdu ? 'لین دین میں ترمیم' : 'Edit Transaction';
+    }
+    switch (widget.mode) {
+      case AddTransactionMode.standard:
+        return isUrdu ? 'عام لین دین' : 'General Transaction';
+      case AddTransactionMode.partySettlement:
+        return isUrdu ? 'پارٹی کا لین دین' : 'Party Transaction';
+      case AddTransactionMode.workerWagePayment:
+        return isUrdu ? 'مزدور کی ادائیگی' : 'Worker Payment';
+      case AddTransactionMode.contractInstallment:
+        return isUrdu ? 'ٹھیکے کی قسط' : 'Contract Installment';
+      case AddTransactionMode.workerPayrollAdjustment:
+        return isUrdu
+            ? 'مزدور کی اجرت میں اضافہ / کٹوتی'
+            : 'Worker Payroll Entry';
+    }
+  }
+
+  Widget _buildModeForm(bool isUrdu) {
+    final fontFamily = isUrdu ? 'NooriNastaleeq' : '';
+    final fontWeight = isUrdu ? FontWeight.bold : FontWeight.normal;
+    final showProfession = widget.isItemizedMode &&
+        widget.forcedProfession == null &&
+        _professions.isNotEmpty;
+    final basicInfo = TransactionBasicInfoSection(
+      isUrdu: isUrdu,
+      showBillNumber: widget.isItemizedMode,
+      billNumberController: _referenceNumberController,
+      dateField: _buildEditableDateSelector(isUrdu, fontFamily, fontWeight),
+      professionSelector: showProfession
+          ? _buildProfessionSelectionArea(isUrdu, fontFamily, fontWeight)
+          : null,
+    );
+    final amountField = _buildTextField(
+      controller: _amountController,
+      label: isUrdu ? 'کل رقم' : 'Grand Total',
+      isCurrency: true,
+      icon: PhosphorIcons.wallet(),
+      fontFamily: fontFamily,
+      fontWeight: FontWeight.bold,
+      readOnly: _itemEntries.any(
+        (item) =>
+            item.quantityController.text.trim().isNotEmpty ||
+            item.subQuantityController.text.trim().isNotEmpty ||
+            item.rateController.text.trim().isNotEmpty,
+      ),
+    );
+    final itemSection = TransactionItemsSection(
+      isUrdu: isUrdu,
+      itemRows: List<Widget>.generate(
+        _itemEntries.length,
+        (index) => _buildItemRow(index, isUrdu, fontFamily, fontWeight),
+      ),
+      amountField: amountField,
+    );
+    final specialPaymentSection = SpecialPaymentDetailsSection(
+      isUrdu: isUrdu,
+      isWorkerPayment: widget.isWorkerWagePayment,
+      noteController: _noteController,
+      amountField: _buildTextField(
+        controller: _amountController,
+        label: isUrdu ? 'رقم' : 'Amount',
+        isCurrency: true,
+        icon: PhosphorIcons.wallet(),
+        fontFamily: fontFamily,
+        fontWeight: FontWeight.bold,
+      ),
+    );
+    final paymentMethodLabel = widget.isWorkerWagePayment
+        ? (isUrdu ? 'ادائیگی کا طریقہ' : 'Payment method')
+        : widget.isContractInstallment
+            ? (isUrdu ? 'قسط کا طریقہ' : 'Installment method')
+            : (isUrdu
+                ? 'ادائیگی / وصولی کا طریقہ'
+                : 'Payment / receipt method');
+    final paymentMethods = PaymentMethodSection(
+      isUrdu: isUrdu,
+      label: paymentMethodLabel,
+      selectedMethod: _selectedPaymentMethod,
+      onChanged: (method) => setState(() => _selectedPaymentMethod = method),
+    );
+    final attachments = TransactionAttachmentsSection(
+      isUrdu: isUrdu,
+      selectedFiles: _billImages,
+      onFilesChanged: (files) => setState(() => _billImages = files),
+    );
+    final payrollAdjustmentForm = WorkerPayrollAdjustmentForm(
+      isUrdu: isUrdu,
+      dateField: TransactionBasicInfoSection(
+        isUrdu: isUrdu,
+        showBillNumber: false,
+        dateField: _buildEditableDateSelector(isUrdu, fontFamily, fontWeight),
+      ),
+      selectedType: _workerPayrollAdjustmentType,
+      onTypeChanged: (type) =>
+          setState(() => _workerPayrollAdjustmentType = type),
+      amountField: _buildTextField(
+        controller: _amountController,
+        label: isUrdu ? 'رقم' : 'Amount',
+        isCurrency: true,
+        icon: PhosphorIcons.wallet(),
+        fontFamily: fontFamily,
+        fontWeight: FontWeight.bold,
+      ),
+      noteController: _noteController,
+    );
+
+    switch (widget.mode) {
+      case AddTransactionMode.standard:
+        return GeneralTransactionForm(
+          basicInfo: basicInfo,
+          items: itemSection,
+          attachments: attachments,
+        );
+      case AddTransactionMode.partySettlement:
+        return PartySettlementForm(
+          basicInfo: basicInfo,
+          items: itemSection,
+          paymentMethods: paymentMethods,
+          attachments: attachments,
+        );
+      case AddTransactionMode.workerWagePayment:
+        return WorkerPaymentForm(
+          basicInfo: basicInfo,
+          paymentDetails: specialPaymentSection,
+          wageControls: WorkerPaymentOptionsSection(
+            isUrdu: isUrdu,
+            title: null,
+            controls: Column(
+              children: [
+                _buildWorkerPaymentTypeSelector(isUrdu, fontFamily),
+                const SizedBox(height: 12),
+                _buildWorkerContractSelector(isUrdu, fontFamily),
+              ],
+            ),
+          ),
+          paymentMethods: paymentMethods,
+        );
+      case AddTransactionMode.contractInstallment:
+        return ContractInstallmentForm(
+          basicInfo: basicInfo,
+          paymentDetails: specialPaymentSection,
+          paymentMethods: paymentMethods,
+        );
+      case AddTransactionMode.workerPayrollAdjustment:
+        return payrollAdjustmentForm;
+    }
+  }
+
   Widget _buildSaveActions(bool isUrdu) {
-    final fixedType = widget.fixedTransactionType;
+    if (widget.mode == AddTransactionMode.workerPayrollAdjustment) {
+      return AppButton(
+        key: const ValueKey('worker_payroll_adjustment_save'),
+        text: isUrdu ? 'اندراج محفوظ کریں' : 'Save payroll entry',
+        icon: PhosphorIcons.floppyDisk(),
+        color: AppTheme.slateColor,
+        variant: AppButtonVariant.primary,
+        size: AppButtonSize.large,
+        isFullWidth: true,
+        isLoading: _isLoading,
+        loadingText: _saveStageText(isUrdu),
+        onPressed:
+            _isLoading ? null : () => _saveWorkerPayrollAdjustment(isUrdu),
+      );
+    }
+
+    final fixedType = widget.isWorkerWagePayment
+        ? 'expense'
+        : widget.isPartySettlement
+            ? widget.fixedTransactionType ?? 'expense'
+            : widget.fixedTransactionType;
+
     if (fixedType != null) {
+      final buttonText = widget.isWorkerWagePayment &&
+              widget.workerWagePaymentToEdit != null
+          ? (_workerWagePaymentType == WorkerWagePaymentType.bonus
+              ? (isUrdu ? 'بونس اپڈیٹ کریں' : 'Update bonus')
+              : (isUrdu ? 'ادائیگی اپڈیٹ کریں' : 'Update payment'))
+          : widget.isWorkerWagePayment
+              ? switch (_workerWagePaymentType) {
+                  WorkerWagePaymentType.wage =>
+                    isUrdu ? 'مزدوری ادا کریں' : 'Pay wages',
+                  WorkerWagePaymentType.advance =>
+                    isUrdu ? 'ایڈوانس ادا کریں' : 'Pay advance',
+                  WorkerWagePaymentType.bonus =>
+                    isUrdu ? 'بونس درج کریں' : 'Record bonus',
+                }
+              : widget.isPartySettlement
+                  ? (isUrdu
+                      ? (fixedType == 'income'
+                          ? 'وصولی محفوظ کریں'
+                          : 'ادائیگی محفوظ کریں')
+                      : (fixedType == 'income'
+                          ? 'Save receipt'
+                          : 'Save payment'))
+                  : widget.isContractInstallment
+                      ? (fixedType == 'income'
+                          ? (isUrdu ? 'قسط وصول کریں' : 'Receive installment')
+                          : (isUrdu ? 'قسط ادا کریں' : 'Pay installment'))
+                      : (fixedType == 'income'
+                          ? (isUrdu ? 'رقم لی / جمع' : 'Received')
+                          : (isUrdu ? 'رقم دی / بنام' : 'Paid'));
       return AppButton(
         key: ValueKey('${fixedType}_save_$_saveStage'),
-        text: widget.isPartySettlement
-            ? (isUrdu
-                ? (fixedType == 'income'
-                    ? 'وصولی محفوظ کریں'
-                    : 'ادائیگی محفوظ کریں')
-                : (fixedType == 'income' ? 'Save Receipt' : 'Save Payment'))
-            : (fixedType == 'income'
-                ? (isUrdu ? 'رقم لی / جمع' : 'Received')
-                : (isUrdu ? 'رقم دی / بنام' : 'Paid')),
+        text: buttonText,
         isLoading: _isLoading && _activeActionType == fixedType,
         loadingText: (_isLoading && _activeActionType == fixedType)
             ? _saveStageText(isUrdu)
@@ -1016,6 +1113,90 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     );
   }
 
+  Future<void> _saveWorkerPayrollAdjustment(bool isUrdu) async {
+    if (_isLoading) return;
+    final workerId = widget.account?.id;
+    if (workerId == null) {
+      _showSnackBar(
+        isUrdu
+            ? 'مزدور کی معلومات دستیاب نہیں'
+            : 'Worker details are unavailable',
+        true,
+      );
+      return;
+    }
+
+    final enteredDate = _parseDateInput(_dateInputController.text);
+    if (enteredDate == null) {
+      _showSnackBar(
+        isUrdu
+            ? 'درست تاریخ درج کریں (دن/مہینہ/سال)'
+            : 'Enter a valid date (DD/MM/YY)',
+        true,
+      );
+      return;
+    }
+    final amount = Formatters.tryParseAmount(
+          _amountController.text,
+          allowDecimals: true,
+        ) ??
+        0;
+    if (!amount.isFinite || amount <= 0) {
+      _showSnackBar(
+          isUrdu ? 'درست رقم درج کریں' : 'Enter a valid amount', true);
+      return;
+    }
+    final note = _noteController.text.trim();
+    if (note.isEmpty) {
+      _showSnackBar(
+        isUrdu ? 'وجہ یا تفصیل درج کریں' : 'Enter a reason or details',
+        true,
+      );
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _saveStage = 'local';
+    });
+    try {
+      final payrollService =
+          Provider.of<WorkerPayrollService>(context, listen: false);
+      final databaseService =
+          Provider.of<DatabaseService>(context, listen: false);
+      await payrollService.addPayrollAdjustment(
+        workerId: workerId,
+        type: _workerPayrollAdjustmentType,
+        amount: amount,
+        note: note,
+        databaseService: databaseService,
+        date: enteredDate,
+      );
+      if (!mounted) return;
+      AppToast.success(
+        context,
+        isUrdu ? 'اجرت کا اندراج محفوظ ہو گیا' : 'Payroll entry saved',
+      );
+      Navigator.pop(context, true);
+    } catch (error, stackTrace) {
+      debugPrint('Could not save worker payroll entry: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        AppToast.error(
+          context,
+          isUrdu
+              ? 'اجرت کا اندراج محفوظ نہیں ہو سکا'
+              : 'Could not save payroll entry',
+          subtitle: error.toString(),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
   Widget _buildWorkerContractSelector(bool isUrdu, String fontFamily) {
     final contracts = Provider.of<ContractService>(context)
         .contracts
@@ -1027,73 +1208,211 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             ? _selectedContractId
             : null;
 
-    return DropdownButtonFormField<String?>(
-      value: selectedContractId,
-      decoration: InputDecoration(
-        labelText: isUrdu ? 'متعلقہ ٹھیکہ' : 'Related contract',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
       ),
-      items: [
-        DropdownMenuItem<String?>(
-          value: null,
-          child: UrduAwareText(
-            isUrdu
-                ? 'پرانا بقایا / ٹھیکے سے منسلک نہیں'
-                : 'Old due / Not linked to a contract',
-            style: TextStyle(fontFamily: fontFamily),
+      child: DropdownButtonFormField<String?>(
+        initialValue: selectedContractId,
+        isExpanded: true,
+        dropdownColor: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        elevation: 6,
+        menuMaxHeight: 300,
+        icon: Icon(
+          PhosphorIcons.caretDown(),
+          color: AppTheme.themeColor,
+          size: 18,
+        ),
+        style: TextStyle(
+          color: AppTheme.darkColor,
+          fontFamily: fontFamily,
+          fontSize: 14,
+        ),
+        decoration: InputDecoration(
+          labelText: isUrdu ? 'متعلقہ ٹھیکہ' : 'Related contract',
+          labelStyle: TextStyle(
+            fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+            color: Colors.grey.shade600,
+            fontSize: 13,
+            fontWeight: isUrdu ? FontWeight.bold : FontWeight.normal,
+          ),
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          fillColor: Colors.white,
+          filled: true,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12.0),
+            borderSide: BorderSide(color: Colors.grey[300]!),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12.0),
+            borderSide: BorderSide(color: Colors.grey[300]!),
+          ),
+          focusedBorder: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12.0)),
+            borderSide: BorderSide(color: AppTheme.themeColor, width: 1.5),
           ),
         ),
-        ...contracts.map(
-          (contract) => DropdownMenuItem<String?>(
-            value: contract.id,
-            child: UrduAwareText(
-              contract.title,
-              style: TextStyle(fontFamily: fontFamily),
+        items: [
+          DropdownMenuItem<String?>(
+            value: null,
+            child: Row(
+              children: [
+                Icon(
+                  PhosphorIcons.clock(),
+                  size: 18,
+                  color: AppTheme.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: UrduAwareText(
+                    isUrdu
+                        ? 'پرانا بقایا / ٹھیکے سے منسلک نہیں'
+                        : 'Old due / Not linked to a contract',
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 13,
+                      color: AppTheme.textSecondary,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-      ],
-      onChanged: (value) => setState(() => _selectedContractId = value),
+          ...contracts.map(
+            (contract) => DropdownMenuItem<String?>(
+              value: contract.id,
+              child: Row(
+                children: [
+                  Icon(
+                    PhosphorIcons.fileText(PhosphorIconsStyle.fill),
+                    size: 18,
+                    color: AppTheme.themeColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: UrduAwareText(
+                      contract.title,
+                      style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.darkColor,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        onChanged: (value) => setState(() => _selectedContractId = value),
+      ),
     );
   }
 
-  Widget _buildPaymentMethodChip({
-    required String value,
+  Widget _buildWorkerPaymentTypeSelector(
+    bool isUrdu,
+    String? fontFamily,
+  ) {
+    final types = [
+      (
+        value: WorkerWagePaymentType.wage,
+        label: isUrdu ? 'اجرت کی ادائیگی' : 'Wage payment',
+        icon: PhosphorIcons.money(),
+      ),
+      (
+        value: WorkerWagePaymentType.advance,
+        label: isUrdu ? 'ایڈوانس' : 'Advance',
+        icon: PhosphorIcons.handCoins(),
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        UrduAwareText(
+          isUrdu ? 'ادائیگی کی قسم' : 'Payment type',
+          style: TextStyle(
+            fontFamily: fontFamily ?? '',
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (int i = 0; i < types.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: _typeBoxButton(
+                  value: types[i].value,
+                  label: types[i].label,
+                  icon: types[i].icon,
+                  fontFamily: fontFamily ?? '',
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _typeBoxButton({
+    required WorkerWagePaymentType value,
     required String label,
     required IconData icon,
     required String fontFamily,
   }) {
-    final isSelected = _selectedPaymentMethod == value;
-
-    return ChoiceChip(
-      avatar: Icon(
-        icon,
-        size: 16,
-        color: isSelected ? Colors.white : AppTheme.themeColor,
-      ),
-      label: UrduAwareText(
-        label,
-        style: TextStyle(
-          fontFamily: fontFamily,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: isSelected ? Colors.white : AppTheme.darkColor,
+    final isSelected = _workerWagePaymentType == value;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _workerWagePaymentType = value;
+      }),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppTheme.themeColor.withValues(alpha: 0.12)
+              : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? AppTheme.themeColor : Colors.grey.shade300,
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: isSelected ? AppTheme.themeColor : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: UrduAwareText(
+                label,
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontSize: 11.5,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                  color: isSelected ? AppTheme.themeColor : AppTheme.darkColor,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
       ),
-      selected: isSelected,
-      showCheckmark: false,
-      selectedColor: AppTheme.themeColor,
-      backgroundColor: Colors.white,
-      side: BorderSide(
-        color: isSelected
-            ? AppTheme.themeColor
-            : AppTheme.darkColor.withValues(alpha: 0.15),
-      ),
-      onSelected: (selected) {
-        if (selected) {
-          setState(() => _selectedPaymentMethod = value);
-        }
-      },
     );
   }
 
@@ -1153,22 +1472,26 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         for (var it in tx.items) {
                           if (it.description.trim().toLowerCase() ==
                               selection.trim().toLowerCase()) {
-                            setState(() {
-                              entry.rateController.text =
-                                  Formatters.formatAmountWithoutCurrency(
-                                      it.rate);
-                              entry.unit = it.unit ?? 'Pieces';
-                            });
+                            if (mounted) {
+                              setState(() {
+                                entry.rateController.text =
+                                    Formatters.formatAmountWithoutCurrency(
+                                        it.rate);
+                                entry.unit = it.unit ?? 'Pieces';
+                              });
+                            }
                             found = true;
                             break;
                           }
                         }
                       } else if (tx.description.trim().toLowerCase() ==
                           selection.trim().toLowerCase()) {
-                        setState(() {
-                          entry.rateController.text =
-                              Formatters.formatAmountWithoutCurrency(tx.rate);
-                        });
+                        if (mounted) {
+                          setState(() {
+                            entry.rateController.text =
+                                Formatters.formatAmountWithoutCurrency(tx.rate);
+                          });
+                        }
                         found = true;
                       }
                       if (found) break;
@@ -1832,50 +2155,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     return PhosphorIcons.tag();
   }
 
-  Widget _buildSectionCard(
-      {required List<Widget> children, EdgeInsets? padding}) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 2),
-      padding:
-          padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppTheme.themeColor.withValues(alpha: 0.2),
-          width: 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
-      ),
-    );
-  }
-
-  Widget _buildSectionHeader(String title, String fontFamily, bool isUrdu,
-      {double topPadding = 24}) {
-    return Padding(
-      padding: EdgeInsets.only(top: topPadding, bottom: 4),
-      child: UrduAwareText(
-        title,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.bold,
-          color: AppTheme.themeColor,
-          fontFamily: fontFamily,
-        ),
-      ),
-    );
-  }
-
   Widget _buildSmallTextField(
       {required TextEditingController controller,
       required String label,
@@ -2009,7 +2288,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   Future<void> _saveTransaction(String type) async {
     if (_isLoading) return;
     final isUrdu = Provider.of<LanguageService>(context, listen: false).isUrdu;
-    if (widget.fixedTransactionType != null &&
+    if (!widget.isPartySettlement &&
+        widget.fixedTransactionType != null &&
         widget.fixedTransactionType != type) {
       _showSnackBar(
         isUrdu ? 'اس کارروائی کی اجازت نہیں' : 'This action is not available',
@@ -2052,8 +2332,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       _showSnackBar(isUrdu ? 'رقم درج کریں' : 'Please enter amount', true);
       return;
     }
-    if ((widget.isWorkerWagePayment || widget.isContractInstallment) &&
-        widget.transactionToEdit != null) {
+    if (widget.isContractInstallment && widget.transactionToEdit != null) {
       AppToast.error(
         context,
         isUrdu
@@ -2082,7 +2361,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       List<TransactionItem> items = [];
       String mainDescription = "";
       for (var entry in _itemEntries) {
-        if (widget.isPartySettlement) continue;
         final desc = entry.descriptionController.text;
         final total =
             Formatters.tryParseAmount(entry.totalController.text) ?? 0;
@@ -2093,7 +2371,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             rate: Formatters.tryParseAmount(entry.rateController.text) ?? total,
             total: total,
             unit: entry.unit,
-            stockItemId: widget.isPartySettlement ? null : entry.stockItemId,
+            stockItemId: widget.usesInventory ? entry.stockItemId : null,
           ));
           if (desc.isNotEmpty)
             mainDescription += (mainDescription.isEmpty ? "" : ", ") + desc;
@@ -2136,9 +2414,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             ? 0
             : existingTransaction == null
                 ? grandTotal
-                : (existingTransaction.pendingAmount +
-                        grandTotal -
-                        existingTransaction.amount)
+                : (grandTotal - existingTransaction.receivedAmount)
                     .clamp(0.0, double.infinity)
                     .toDouble(),
         type: type,
@@ -2169,6 +2445,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         items: items,
         professionId: targetProfessionId,
         professionName: profName,
+        voiceNote: existingTransaction?.voiceNote,
         receiptFromCounterparty:
             widget.transactionToEdit?.receiptFromCounterparty ?? false,
         contractId: existingTransaction?.contractId,
@@ -2196,11 +2473,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         }
       }
 
-      if (mounted) setState(() => _saveStage = 'cloud');
-      final cloudSynced =
-          await databaseService.syncTransactionToCloud(transaction);
-
-      PartyNotificationResult? notificationResult;
       var notificationFailed = false;
       var partyNotificationQueued = false;
       if (!isEditing) {
@@ -2209,37 +2481,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             .firstOrNull;
         if (account == null || account.phone.trim().isEmpty) {
           notificationFailed = true;
-        } else if (cloudSynced) {
-          if (mounted) setState(() => _saveStage = 'notification');
-          try {
-            notificationResult = await notificationService.notifyPartyByPhone(
-              partyPhoneNumber: account.phone,
-              amount: grandTotal,
-              transactionType: type,
-              category: transaction.category,
-              paymentMethod: transaction.paymentMethod,
-              description: transaction.description,
-              items: transaction.items.map((e) => e.toMap()).toList(),
-              receivedAmount: transaction.receivedAmount,
-              pendingAmount: transaction.pendingAmount,
-              transactionId: transaction.id,
-              transactionDate: transaction.date,
-              referenceNumber: transaction.referenceNumber,
-              subtotal: transaction.subtotal,
-              discountAmount: transaction.discountAmount,
-              discountPercent: transaction.discountPercent,
-              discountReason: transaction.discountReason,
-            );
-          } catch (error, stackTrace) {
-            notificationFailed = true;
-            debugPrint('Could not notify the transaction party: $error');
-            debugPrintStack(stackTrace: stackTrace);
-            partyNotificationQueued =
-                await notificationService.enqueuePendingPartyNotification(
-              transaction: transaction,
-              partyPhoneNumber: account.phone,
-            );
-          }
         } else {
           partyNotificationQueued =
               await notificationService.enqueuePendingPartyNotification(
@@ -2253,11 +2494,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       if (!mounted) return;
 
       final resultMessages = <String>[
-        cloudSynced
-            ? (isUrdu ? 'آن لائن سرور پر محفوظ' : 'Saved to online server')
-            : (isUrdu
-                ? 'فون میں محفوظ؛ کلاؤڈ سنک باقی ہے'
-                : 'Saved on this phone; cloud sync pending'),
+        isUrdu
+            ? 'فون میں محفوظ؛ کلاؤڈ سنک نیٹ ورک دستیاب ہونے پر ہوگی'
+            : 'Saved on this phone; cloud sync will retry when available',
       ];
       if (billNumberSaveFailed) {
         resultMessages.add(isUrdu
@@ -2265,42 +2504,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             : 'The next bill number could not be updated.');
       }
       if (!isEditing) {
-        if (notificationResult == PartyNotificationResult.savedToInbox) {
+        if (partyNotificationQueued) {
           resultMessages.add(isUrdu
-              ? 'سرگرمی پارٹی کی ہوم فیڈ میں محفوظ'
-              : 'Activity saved to the party home feed');
-        } else if (notificationResult ==
-            PartyNotificationResult.recipientNotFound) {
-          resultMessages.add(isUrdu
-              ? 'پارٹی کا ایپ اکاؤنٹ نہیں ملا؛ سرگرمی فیڈ میں شامل نہیں ہوئی'
-              : 'Party app account not found; activity not added to the feed');
-        } else if (notificationResult == PartyNotificationResult.sameUser) {
-          resultMessages.add(isUrdu
-              ? 'یہ آپ کا اپنا فون نمبر ہے؛ سرگرمی فیڈ میں شامل نہیں ہوئی'
-              : 'This is your phone number; activity not added to the feed');
-        } else if (notificationResult == PartyNotificationResult.notSignedIn) {
-          resultMessages.add(isUrdu
-              ? 'سائن اِن نہ ہونے کے باعث سرگرمی فیڈ میں شامل نہیں ہوئی'
-              : 'Not signed in; activity not added to the feed');
-        } else if (partyNotificationQueued) {
-          resultMessages.add(isUrdu
-              ? 'سرگرمی قطار میں محفوظ؛ انٹرنیٹ ملنے پر فیڈ میں آ جائے گی'
-              : 'Activity queued; it will appear in the feed when online');
+              ? 'سرگرمی قطار میں محفوظ؛ انٹرنیٹ ملنے پر فیڈ میں شامل ہو گی'
+              : 'Activity queued; it will be added to the feed when online');
         } else if (notificationFailed) {
           resultMessages.add(isUrdu
               ? 'پارٹی کا فون نمبر نہیں ملا یا سرگرمی فیڈ میں محفوظ نہیں ہو سکی'
               : 'Party phone missing or activity could not be added to the feed');
-        } else if (!cloudSynced) {
-          resultMessages.add(isUrdu
-              ? 'کلاؤڈ سنک کے بعد سرگرمی پارٹی کی فیڈ میں شامل ہو گی'
-              : 'Activity will be added to the party feed after cloud sync');
         }
       }
 
-      final needsAttention = !cloudSynced ||
-          billNumberSaveFailed ||
-          (!isEditing &&
-              notificationResult != PartyNotificationResult.savedToInbox);
+      final needsAttention = billNumberSaveFailed ||
+          (!isEditing && (notificationFailed || !partyNotificationQueued));
       final toastTitle = needsAttention
           ? (isUrdu
               ? 'لین دین محفوظ؛ توجہ درکار'
@@ -2318,18 +2534,20 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       debugPrint('Could not save transaction: $error');
       debugPrintStack(stackTrace: stackTrace);
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _activeActionType = null;
-        });
         AppToast.error(
           context,
           isUrdu ? 'لین دین محفوظ نہیں ہو سکا' : 'Could not save transaction',
           subtitle: error.toString(),
         );
       }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _activeActionType = null;
+        });
+      }
     }
-    // Removed finally to prevent setState on a popped screen
   }
 
   void _showSnackBar(String message, bool isError) {
@@ -2357,6 +2575,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     _amountController.dispose();
     _referenceNumberController.dispose();
     _dateInputController.dispose();
+    _noteController.dispose();
     for (var entry in _itemEntries) {
       entry.dispose();
     }

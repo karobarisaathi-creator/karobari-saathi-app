@@ -1,5 +1,6 @@
 import 'package:account_app/features/contracts/worker_attendance_screen.dart';
 import 'package:account_app/core/models/contract_model.dart';
+import 'package:account_app/core/models/worker_payroll_model.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +25,7 @@ void main() {
                   builder: (_) => WorkerWagePaymentDialog(
                     isUrdu: false,
                     paymentToEdit: null,
-                    onSave: (_, __, ___) async {},
+                    onSave: (_, __, ___, ____) async {},
                   ),
                 ),
                 child: const Text('Open payment dialog'),
@@ -38,6 +39,7 @@ void main() {
     await tester.tap(find.text('Open payment dialog'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.text('Bonus'), findsNothing);
 
     await tester.enterText(find.byType(TextField).first, '1500');
     await tester.tap(find.text('Cancel'));
@@ -51,6 +53,7 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({'language': 'en'});
     String? savedContractId;
+    WorkerWagePaymentType? savedPaymentType;
     await tester.pumpWidget(
       ChangeNotifierProvider(
         create: (_) => LanguageService(),
@@ -76,8 +79,9 @@ void main() {
                       ),
                     ],
                     initialContractId: 'contract-1',
-                    onSave: (_, __, contractId) async {
+                    onSave: (_, __, contractId, type) async {
                       savedContractId = contractId;
+                      savedPaymentType = type;
                     },
                   ),
                 ),
@@ -91,11 +95,64 @@ void main() {
 
     await tester.tap(find.text('Open payment dialog'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Advance'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '1500');
     await tester.tap(find.text('Save payment'));
     await tester.pumpAndSettle();
 
     expect(savedContractId, 'contract-1');
+    expect(savedPaymentType, WorkerWagePaymentType.advance);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('records a reasoned payroll deduction', (tester) async {
+    SharedPreferences.setMockInitialValues({'language': 'en'});
+    WorkerPayrollAdjustmentType? savedType;
+    double? savedAmount;
+    String? savedNote;
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => LanguageService(),
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showDialog<bool>(
+                  context: context,
+                  builder: (_) => WorkerPayrollAdjustmentDialog(
+                    isUrdu: false,
+                    adjustment: null,
+                    onSave: (type, amount, note) async {
+                      savedType = type;
+                      savedAmount = amount;
+                      savedNote = note;
+                    },
+                  ),
+                ),
+                child: const Text('Open adjustment dialog'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open adjustment dialog'));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byType(DropdownButtonFormField<WorkerPayrollAdjustmentType>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deduction').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '250');
+    await tester.enterText(find.byType(TextField).last, 'Approved adjustment');
+    await tester.tap(find.text('Save entry'));
+    await tester.pumpAndSettle();
+
+    expect(savedType, WorkerPayrollAdjustmentType.deduction);
+    expect(savedAmount, 250);
+    expect(savedNote, 'Approved adjustment');
     expect(tester.takeException(), isNull);
   });
 }

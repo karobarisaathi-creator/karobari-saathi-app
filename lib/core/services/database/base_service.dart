@@ -23,6 +23,8 @@ class BaseService extends ChangeNotifier {
   Box<Profession>? get professionsBox => Hive.isBoxOpen('professions')
       ? Hive.box<Profession>('professions')
       : null;
+  Box? get contractsBox =>
+      Hive.isBoxOpen('contracts_box_v1') ? Hive.box('contracts_box_v1') : null;
   Box<List>? get remoteCachedItemsBox => Hive.isBoxOpen('remote_cached_items')
       ? Hive.box<List>('remote_cached_items')
       : null;
@@ -43,6 +45,9 @@ class BaseService extends ChangeNotifier {
     if (!Hive.isBoxOpen('professions')) {
       await Hive.openBox<Profession>('professions');
     }
+    if (!Hive.isBoxOpen('contracts_box_v1')) {
+      await Hive.openBox('contracts_box_v1');
+    }
     if (!Hive.isBoxOpen('remote_cached_items')) {
       await Hive.openBox<List>('remote_cached_items');
     }
@@ -60,6 +65,8 @@ class BaseService extends ChangeNotifier {
       await Hive.box<Category>('categories').close();
     if (Hive.isBoxOpen('professions'))
       await Hive.box<Profession>('professions').close();
+    if (Hive.isBoxOpen('contracts_box_v1'))
+      await Hive.box('contracts_box_v1').close();
     if (Hive.isBoxOpen('remote_cached_items'))
       await Hive.box<List>('remote_cached_items').close();
     if (Hive.isBoxOpen('settings')) await Hive.box('settings').close();
@@ -74,6 +81,8 @@ class BaseService extends ChangeNotifier {
       await Hive.box<Category>('categories').clear();
     if (Hive.isBoxOpen('professions'))
       await Hive.box<Profession>('professions').clear();
+    if (Hive.isBoxOpen('contracts_box_v1'))
+      await Hive.box('contracts_box_v1').clear();
     if (Hive.isBoxOpen('remote_cached_items'))
       await Hive.box<List>('remote_cached_items').clear();
     if (Hive.isBoxOpen('settings')) await Hive.box('settings').clear();

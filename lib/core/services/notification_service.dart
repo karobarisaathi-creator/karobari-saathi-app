@@ -320,7 +320,8 @@ class NotificationService with ChangeNotifier {
             .collection('public_profiles')
             .where('phoneNumber', isEqualTo: candidate)
             .limit(1)
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 2));
         if (result.docs.isNotEmpty) {
           querySnapshot = result;
           break;
@@ -337,7 +338,8 @@ class NotificationService with ChangeNotifier {
       final senderProfile = (await _firestore
                   .collection('public_profiles')
                   .doc(currentUser.uid)
-                  .get())
+                  .get()
+                  .timeout(const Duration(seconds: 2)))
               .data() ??
           <String, dynamic>{};
       final displayName = senderProfile['displayName']?.toString().trim() ?? '';

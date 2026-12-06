@@ -25,6 +25,9 @@ class ContractsListScreen extends StatefulWidget {
 class _ContractsListScreenState extends State<ContractsListScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  final TextEditingController _searchController = TextEditingController();
+  String _directionFilter = 'all';
+  bool _overdueOnly = false;
 
   @override
   void initState() {
@@ -38,8 +41,13 @@ class _ContractsListScreenState extends State<ContractsListScreen>
   @override
   void dispose() {
     _tabController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
+
+  bool _hasOverdueDeadline(ContractModel contract) =>
+      contract.isOverdue ||
+      contract.milestones.any((milestone) => milestone.isOverdue);
 
   @override
   Widget build(BuildContext context) {
@@ -48,11 +56,32 @@ class _ContractsListScreenState extends State<ContractsListScreen>
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
     final contractService = Provider.of<ContractService>(context);
     final contracts = contractService.contracts;
+    final query = _searchController.text.trim().toLowerCase();
+    final filteredContracts = contracts.where((contract) {
+      if (_directionFilter == 'incoming' && !contract.isIncoming) return false;
+      if (_directionFilter == 'outgoing' && contract.isIncoming) return false;
+      if (_overdueOnly && !_hasOverdueDeadline(contract)) return false;
+      if (query.isNotEmpty &&
+          !contract.title.toLowerCase().contains(query) &&
+          !contract.partyName.toLowerCase().contains(query) &&
+          !contract.description.toLowerCase().contains(query)) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     final ongoingContracts =
-        contracts.where((c) => c.status != 'completed').toList();
+        filteredContracts.where((c) => c.status != 'completed').toList();
     final completedContracts =
-        contracts.where((c) => c.status == 'completed').toList();
+        filteredContracts.where((c) => c.status == 'completed').toList();
+    final receivable = contracts
+        .where((contract) => contract.isIncoming)
+        .fold<double>(
+            0, (total, contract) => total + contract.remainingBalance);
+    final payable = contracts
+        .where((contract) => !contract.isIncoming)
+        .fold<double>(
+            0, (total, contract) => total + contract.remainingBalance);
 
     return Directionality(
       textDirection: languageService.textDirection,
@@ -164,6 +193,101 @@ class _ContractsListScreenState extends State<ContractsListScreen>
                   ),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: isUrdu
+                        ? 'ٹھیکہ یا پارٹی تلاش کریں'
+                        : 'Search contracts or parties',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _searchController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() {});
+                            },
+                            icon: const Icon(Icons.clear),
+                          ),
+                    isDense: true,
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _filterChip(
+                        label: isUrdu ? 'سب' : 'All',
+                        selected: _directionFilter == 'all',
+                        onSelected: () =>
+                            setState(() => _directionFilter = 'all'),
+                      ),
+                      _filterChip(
+                        label: isUrdu ? 'ٹھیکہ لیا' : 'Incoming',
+                        selected: _directionFilter == 'incoming',
+                        onSelected: () =>
+                            setState(() => _directionFilter = 'incoming'),
+                      ),
+                      _filterChip(
+                        label: isUrdu ? 'ٹھیکہ دیا' : 'Outgoing',
+                        selected: _directionFilter == 'outgoing',
+                        onSelected: () =>
+                            setState(() => _directionFilter = 'outgoing'),
+                      ),
+                      FilterChip(
+                        label: UrduAwareText(isUrdu ? 'تاخیر شدہ' : 'Overdue'),
+                        selected: _overdueOnly,
+                        onSelected: (selected) =>
+                            setState(() => _overdueOnly = selected),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.slateColor,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _summaryAmount(
+                          isUrdu ? 'وصول طلب' : 'Receivable',
+                          receivable,
+                          AppTheme.incomeColor,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _summaryAmount(
+                          isUrdu ? 'واجب الادا' : 'Payable',
+                          payable,
+                          AppTheme.expenseColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               Expanded(
                 child: contractService.isLoading
                     ? const Center(
@@ -208,6 +332,51 @@ class _ContractsListScreenState extends State<ContractsListScreen>
     );
   }
 
+  Widget _filterChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onSelected,
+  }) =>
+      Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: ChoiceChip(
+          label: UrduAwareText(label),
+          selected: selected,
+          onSelected: (_) => onSelected(),
+          selectedColor: AppTheme.themeColor.withValues(alpha: 0.18),
+          labelStyle: TextStyle(
+            color: selected ? AppTheme.themeColor : AppTheme.darkColor,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+
+  Widget _summaryAmount(String label, double amount, Color color) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          UrduAwareText(
+            label,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          UrduAwareText(
+            Formatters.formatAmountWithCurrency(amount),
+            style: TextStyle(
+              color: color,
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      );
+
   Widget _buildContractsList(
       List<ContractModel> list, bool isUrdu, String? fontFamily) {
     if (list.isEmpty) {
@@ -247,6 +416,14 @@ class _ContractsListScreenState extends State<ContractsListScreen>
       itemCount: list.length,
       itemBuilder: (context, i) {
         final contract = list[i];
+        final pendingMilestones = contract.milestones
+            .where((milestone) =>
+                !milestone.isCompleted && milestone.dueDate != null)
+            .toList()
+          ..sort((a, b) => a.dueDate!.compareTo(b.dueDate!));
+        final nextMilestone =
+            pendingMilestones.isEmpty ? null : pendingMilestones.first;
+        final isDeadlineOverdue = _hasOverdueDeadline(contract);
         final partyAccount = dbService.getAccount(contract.partyId);
         final progress = contract.totalAmount > 0
             ? (contract.totalPaid / contract.totalAmount).clamp(0.0, 1.0)
@@ -329,26 +506,139 @@ class _ContractsListScreenState extends State<ContractsListScreen>
                     color: Colors.white,
                   ),
                 ),
+                if (contract.dueDate != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(
+                        PhosphorIcons.clock(),
+                        size: 13,
+                        color: isDeadlineOverdue
+                            ? const Color(0xFFFFB4AB)
+                            : Colors.white70,
+                      ),
+                      const SizedBox(width: 4),
+                      UrduAwareText(
+                        contract.isOverdue
+                            ? (isUrdu
+                                ? 'تاخیر شدہ · ${Formatters.formatDate(contract.dueDate)}'
+                                : 'Overdue · ${Formatters.formatDate(contract.dueDate)}')
+                            : (isUrdu
+                                ? 'آخری تاریخ · ${Formatters.formatDate(contract.dueDate)}'
+                                : 'Due · ${Formatters.formatDate(contract.dueDate)}'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: isDeadlineOverdue
+                              ? const Color(0xFFFFB4AB)
+                              : Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (nextMilestone != null) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(
+                        PhosphorIcons.flag(),
+                        size: 13,
+                        color: nextMilestone.isOverdue
+                            ? const Color(0xFFFFB4AB)
+                            : Colors.white70,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: UrduAwareText(
+                          '${isUrdu ? 'اگلا مرحلہ' : 'Milestone'}: '
+                          '${nextMilestone.title} · '
+                          '${Formatters.formatDate(nextMilestone.dueDate)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: nextMilestone.isOverdue
+                                ? const Color(0xFFFFB4AB)
+                                : Colors.white70,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 8),
-                UrduAwareText(
-                  Formatters.formatAmountWithCurrency(contract.totalAmount),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                    letterSpacing: -0.5,
+                if (contract.isOpenAmount && contract.totalAmount <= 0)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: UrduAwareText(
+                      isUrdu ? 'بعد میں طے (کھلا کام)' : 'Open Amount',
+                      style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  )
+                else ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: UrduAwareText(
+                          Formatters.formatAmountWithCurrency(
+                              contract.totalAmount),
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                      ),
+                      if (contract.isOpenAmount) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: UrduAwareText(
+                            isUrdu ? 'تخمینہ' : 'Estimate',
+                            style: TextStyle(
+                              fontFamily: fontFamily,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 7,
-                    backgroundColor: Colors.white30,
-                    valueColor: const AlwaysStoppedAnimation(Colors.white),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 7,
+                      backgroundColor: Colors.white30,
+                      valueColor: const AlwaysStoppedAnimation(Colors.white),
+                    ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -368,9 +658,16 @@ class _ContractsListScreenState extends State<ContractsListScreen>
                       ),
                     ),
                     UrduAwareText(
-                      isUrdu
-                          ? 'بقیہ: ${Formatters.formatAmountWithCurrency(contract.remainingBalance)}'
-                          : 'Due: ${Formatters.formatAmountWithCurrency(contract.remainingBalance)}',
+                      contract.isOpenAmount && contract.totalAmount <= 0
+                          ? (isUrdu ? 'رقم طے نہیں' : 'Open')
+                          : (contract.isOpenAmount &&
+                                  contract.totalPaid > contract.totalAmount)
+                              ? (isUrdu
+                                  ? 'اضافی: ${Formatters.formatAmountWithCurrency(contract.totalPaid - contract.totalAmount)}'
+                                  : 'Extra: ${Formatters.formatAmountWithCurrency(contract.totalPaid - contract.totalAmount)}')
+                              : (isUrdu
+                                  ? 'بقیہ: ${Formatters.formatAmountWithCurrency(contract.remainingBalance)}'
+                                  : 'Due: ${Formatters.formatAmountWithCurrency(contract.remainingBalance)}'),
                       style: TextStyle(
                         fontFamily: fontFamily,
                         fontSize: 11.5,

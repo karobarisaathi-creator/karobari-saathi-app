@@ -479,10 +479,19 @@ class _AppWrapperState extends State<AppWrapper> with WidgetsBindingObserver {
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
 
     return Scaffold(
-      backgroundColor: _themeColor,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [AppTheme.slateColor, AppTheme.verifiedGold],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
           Center(
             child: SingleChildScrollView(
               child: Column(
@@ -596,6 +605,7 @@ class _AppWrapperState extends State<AppWrapper> with WidgetsBindingObserver {
           ),
         ],
       ),
+    ),
     );
   }
 }

@@ -23,30 +23,14 @@ class CustomerBillsScreen extends StatefulWidget {
   State<CustomerBillsScreen> createState() => _CustomerBillsScreenState();
 }
 
-class _CustomerBillsScreenState extends State<CustomerBillsScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(() {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
+class _CustomerBillsScreenState extends State<CustomerBillsScreen> {
   double _getTxDisplayAmount(Transaction tx) {
-    if (tx.isQuickBill) {
-      return tx.amount > 0 ? tx.amount : (tx.receivedAmount + tx.pendingAmount);
+    if (tx.subtotal > 0) {
+      return (tx.subtotal - tx.discountAmount).clamp(0.0, double.infinity);
     }
-    return tx.amount > 0 ? tx.amount : (tx.receivedAmount + tx.pendingAmount);
+    final combined = tx.receivedAmount + tx.pendingAmount;
+    if (combined > 0) return combined;
+    return tx.amount.abs();
   }
 
   double _calculateTxProfit(Transaction tx, StockService stockService) {
@@ -69,6 +53,280 @@ class _CustomerBillsScreenState extends State<CustomerBillsScreen>
     return profit;
   }
 
+  Widget _buildSummaryHeroCard({
+    required bool isUrdu,
+    required String? fontFamily,
+    required double todaySales,
+    required double todayCashSales,
+    required double todayCreditSales,
+    required double todayProfit,
+    required int todayCount,
+    required double monthSales,
+    required double monthCashSales,
+    required double monthCreditSales,
+    required double monthProfit,
+    required int monthCount,
+  }) {
+    return Container(
+      margin: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: AppTheme.slateColor,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black26,
+            blurRadius: 6,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.darkColor,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    PhosphorIcons.chartLineUp(PhosphorIconsStyle.fill),
+                    color: AppTheme.lightColor,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    UrduAwareText(
+                      isUrdu ? 'سیل و نفع کا خلاصہ' : 'Sales & Profit Summary',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.lightColor,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    UrduAwareText(
+                      isUrdu
+                          ? 'روزانہ اور ماہانہ نقد و ادھار سیل'
+                          : 'Daily & monthly cash and credit breakdown',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.lightColor.withValues(alpha: 0.85),
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Divider(color: AppTheme.lightColor.withValues(alpha: 0.25), height: 1),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // ── TODAY'S COLUMN ──
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(PhosphorIcons.sunDim(PhosphorIconsStyle.fill),
+                              color: AppTheme.verifiedGold, size: 15),
+                          const SizedBox(width: 5),
+                          UrduAwareText(
+                            isUrdu ? 'آج کی سیل' : "Today's Sales",
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.lightColor.withValues(alpha: 0.9),
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      UrduAwareText(
+                        Formatters.formatAmountWithCurrency(todaySales),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.lightColor,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          UrduAwareText(
+                            isUrdu ? 'نقد سیل:' : 'Cash:',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.lightColor.withValues(alpha: 0.9)),
+                          ),
+                          UrduAwareText(
+                            Formatters.formatAmountWithCurrency(todayCashSales),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.lightColor),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          UrduAwareText(
+                            isUrdu ? 'ادھار سیل:' : 'Credit:',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.lightColor.withValues(alpha: 0.9)),
+                          ),
+                          UrduAwareText(
+                            Formatters.formatAmountWithCurrency(todayCreditSales),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.lightColor),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          UrduAwareText(
+                            isUrdu ? 'خالص نفع:' : 'Profit:',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.lightColor.withValues(alpha: 0.9)),
+                          ),
+                          UrduAwareText(
+                            Formatters.formatAmountWithCurrency(todayProfit),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.lightColor),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  width: 1,
+                  height: 120,
+                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  color: AppTheme.lightColor.withValues(alpha: 0.25),
+                ),
+                // ── MONTH'S COLUMN ──
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(PhosphorIcons.calendar(PhosphorIconsStyle.fill),
+                              color: AppTheme.lightColor, size: 15),
+                          const SizedBox(width: 5),
+                          UrduAwareText(
+                            isUrdu ? 'اس مہینے کی سیل' : 'This Month Sales',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.lightColor.withValues(alpha: 0.9),
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      UrduAwareText(
+                        Formatters.formatAmountWithCurrency(monthSales),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.lightColor,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          UrduAwareText(
+                            isUrdu ? 'نقد سیل:' : 'Cash:',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.lightColor.withValues(alpha: 0.9)),
+                          ),
+                          UrduAwareText(
+                            Formatters.formatAmountWithCurrency(monthCashSales),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.lightColor),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          UrduAwareText(
+                            isUrdu ? 'ادھار سیل:' : 'Credit:',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.lightColor.withValues(alpha: 0.9)),
+                          ),
+                          UrduAwareText(
+                            Formatters.formatAmountWithCurrency(monthCreditSales),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.lightColor),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          UrduAwareText(
+                            isUrdu ? 'خالص نفع:' : 'Profit:',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.lightColor.withValues(alpha: 0.9)),
+                          ),
+                          UrduAwareText(
+                            Formatters.formatAmountWithCurrency(monthProfit),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.lightColor),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildBillsList(
     BuildContext context,
     List<Transaction> bills,
@@ -76,359 +334,237 @@ class _CustomerBillsScreenState extends State<CustomerBillsScreen>
     String? fontFamily,
     StockService stockService,
     DatabaseService databaseService, {
-    bool showOutstanding = false,
     Map<String, double> outstandingByBill = const {},
   }) {
     if (bills.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              PhosphorIcons.receipt(PhosphorIconsStyle.duotone),
-              size: 64,
-              color: Colors.grey.shade400,
-            ),
-            const SizedBox(height: 16),
-            UrduAwareText(
-              isUrdu ? 'کوئی سیل ریکارڈ موجود نہیں' : 'No sales records found',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.textSecondary,
-                fontFamily: fontFamily,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 40),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                PhosphorIcons.receipt(PhosphorIconsStyle.duotone),
+                size: 64,
+                color: Colors.grey.shade400,
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              UrduAwareText(
+                isUrdu
+                    ? 'پچھلے 30 دنوں میں کوئی سیل ریکارڈ موجود نہیں'
+                    : 'No sales records found in last 30 days',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.textSecondary,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
 
-    // Group by date (yyyy-MM-dd)
-    final groupedBills = <String, List<Transaction>>{};
-    for (final tx in bills) {
-      final dateKey = DateFormat('yyyy-MM-dd').format(tx.date);
-      groupedBills.putIfAbsent(dateKey, () => []).add(tx);
-    }
-
-    final dateKeys = groupedBills.keys.toList();
-
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-      itemCount: dateKeys.length + (showOutstanding ? 1 : 0),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: bills.length,
       itemBuilder: (context, index) {
-        if (showOutstanding && index == 0) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF7ED),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: UrduAwareText(
-              isUrdu
-                  ? 'جو وصولی کسی بل سے منسلک نہیں، اسے پہلے پرانے بل میں شمار کیا گیا ہے۔'
-                  : 'Receipts not linked to a bill are applied to the oldest bill first.',
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppTheme.textSecondary,
-              ),
-            ),
-          );
-        }
-        final dateIndex = index - (showOutstanding ? 1 : 0);
-        final dateKey = dateKeys[dateIndex];
-        final dayBills = groupedBills[dateKey]!;
-        final parsedDate = DateTime.parse(dateKey);
-        final formattedDateHeader =
-            DateFormat('dd MMM yyyy').format(parsedDate);
-
-        double dayTotalAmount = 0;
-        double dayTotalProfit = 0;
-        for (final tx in dayBills) {
-          dayTotalAmount += showOutstanding
-              ? (outstandingByBill[tx.id] ?? 0)
-              : _getTxDisplayAmount(tx);
-          dayTotalProfit += _calculateTxProfit(tx, stockService);
-        }
+        final tx = bills[index];
+        final billNo = tx.referenceNumber?.trim().isNotEmpty == true
+            ? tx.referenceNumber!
+            : tx.id.length <= 4
+                ? tx.id
+                : tx.id.substring(tx.id.length - 4);
+        final isCashCustomer =
+            tx.accountId == QuickBillConstants.cashCustomerAccountId;
+        final partyAccount = isCashCustomer
+            ? null
+            : databaseService.getAccount(tx.accountId);
+        final partyName = partyAccount?.name.trim();
+        final partyPhone = tx.customerPhone?.trim().isNotEmpty == true
+            ? tx.customerPhone!.trim()
+            : partyAccount?.phone.trim();
+        final partyLabel = partyName?.isNotEmpty == true
+            ? partyName
+            : null;
+        final displayAmount = _getTxDisplayAmount(tx);
+        final txProfit = _calculateTxProfit(tx, stockService);
+        final outstanding = outstandingByBill[tx.id] ?? 0;
+        final isUdhaar = outstanding > 0.01;
 
         return Card(
           margin: const EdgeInsets.symmetric(vertical: 4),
           elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(16),
             side: BorderSide(
-                color: AppTheme.themeColor.withValues(alpha: 0.2), width: 1.2),
+                color: AppTheme.themeColor.withValues(alpha: 0.15), width: 1.0),
           ),
           color: Colors.white,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Date Header inside Card
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                decoration: BoxDecoration(
-                  color: AppTheme.themeColor.withValues(alpha: 0.08),
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(20)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(PhosphorIcons.calendarBlank(),
-                        size: 16, color: AppTheme.themeColor),
-                    const SizedBox(width: 6),
-                    UrduAwareText(
-                      formattedDateHeader,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        color: AppTheme.darkColor,
-                        fontFamily: fontFamily,
-                      ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () {
+              ReceiptDialogHelper.showReceiptDialog(
+                context,
+                transaction: tx,
+                isLocalTransaction: true,
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: (isUdhaar ? AppTheme.expenseColor : AppTheme.verifiedGold)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppTheme.themeColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: UrduAwareText(
-                        isUrdu
-                            ? '${dayBills.length} سیل'
-                            : '${dayBills.length} sales',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.themeColor,
-                        ),
-                      ),
+                    child: Icon(
+                      isUdhaar
+                          ? PhosphorIcons.creditCard(PhosphorIconsStyle.fill)
+                          : PhosphorIcons.receipt(PhosphorIconsStyle.fill),
+                      color: isUdhaar ? AppTheme.expenseColor : AppTheme.verifiedGold,
+                      size: 20,
                     ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1, color: Color(0xFFEEF1F5)),
-
-              // Bills list separated by full-width dividers
-              ...dayBills.asMap().entries.map((entry) {
-                final idx = entry.key;
-                final tx = entry.value;
-                final billNo = tx.referenceNumber?.trim().isNotEmpty == true
-                    ? tx.referenceNumber!
-                    : tx.id.length <= 4
-                        ? tx.id
-                        : tx.id.substring(tx.id.length - 4);
-                final isCashCustomer =
-                    tx.accountId == QuickBillConstants.cashCustomerAccountId;
-                final partyAccount = isCashCustomer
-                    ? null
-                    : databaseService.getAccount(tx.accountId);
-                final partyName = partyAccount?.name.trim();
-                final partyPhone = tx.customerPhone?.trim().isNotEmpty == true
-                    ? tx.customerPhone!.trim()
-                    : partyAccount?.phone.trim();
-                final partyLabel = partyName?.isNotEmpty == true
-                    ? partyName
-                    : null;
-                final displayAmount = _getTxDisplayAmount(tx);
-                final txProfit = _calculateTxProfit(tx, stockService);
-
-                return Column(
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        ReceiptDialogHelper.showReceiptDialog(
-                          context,
-                          transaction: tx,
-                          isLocalTransaction: true,
-                        );
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            vertical: 12, horizontal: 16),
-                        child: Row(
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: AppTheme.verifiedGold
-                                    .withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                PhosphorIcons.receipt(PhosphorIconsStyle.fill),
-                                color: AppTheme.verifiedGold,
-                                size: 18,
+                            UrduAwareText(
+                              '${isUrdu ? "بل " : "Bill "}$billNo',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13.5,
+                                fontFamily: fontFamily,
+                                color: AppTheme.darkColor,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      UrduAwareText(
-                                        '${isUrdu ? "بل " : "Bill "}$billNo',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 13,
-                                          fontFamily: fontFamily,
-                                          color: AppTheme.darkColor,
-                                        ),
-                                      ),
-                                      if (partyLabel != null &&
-                                          partyLabel.isNotEmpty) ...[
-                                        const SizedBox(width: 5),
-                                        Flexible(
-                                          child: UrduAwareText(
-                                            '- $partyLabel',
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 13,
-                                              fontFamily: fontFamily,
-                                              color: AppTheme.textSecondary,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Row(
-                                    children: [
-                                      UrduAwareText(
-                                        DateFormat('hh:mm a').format(tx.date),
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: AppTheme.textSecondary,
-                                        ),
-                                      ),
-                                      if (tx.items.isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        const Text('•',
-                                            style: TextStyle(
-                                                color: Colors.grey,
-                                                fontSize: 10)),
-                                        const SizedBox(width: 6),
-                                        UrduAwareText(
-                                          isUrdu
-                                              ? '${tx.items.length} اشیاء'
-                                              : '${tx.items.length} items',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: AppTheme.textSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  if (isCashCustomer &&
-                                      partyPhone?.isNotEmpty == true) ...[
-                                    const SizedBox(height: 3),
-                                    UrduAwareText(
-                                      Formatters.displayPhone(partyPhone!),
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        color: AppTheme.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                UrduAwareText(
-                                  '${Formatters.formatAmountWithCurrency(displayAmount)}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 14,
-                                    color: AppTheme.incomeColor,
-                                  ),
-                                ),
-                                if (showOutstanding) ...[
-                                  const SizedBox(height: 2),
-                                  UrduAwareText(
-                                    '${isUrdu ? 'بقایا:' : 'Due:'} ${Formatters.formatAmountWithCurrency(outstandingByBill[tx.id] ?? 0)}',
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppTheme.expenseColor,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 2),
-                                UrduAwareText(
-                                  '${isUrdu ? 'نفع:' : 'Profit:'} ${Formatters.formatAmountWithCurrency(txProfit)}',
+                            if (partyLabel != null &&
+                                partyLabel.isNotEmpty) ...[
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: UrduAwareText(
+                                  '- $partyLabel',
                                   style: TextStyle(
-                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                    fontFamily: fontFamily,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                            if (isUdhaar) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.expenseColor.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: UrduAwareText(
+                                  isUrdu ? 'ادھار' : 'Credit',
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
                                     fontWeight: FontWeight.bold,
-                                    color: AppTheme.verifiedGold,
+                                    color: AppTheme.expenseColor,
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ],
                         ),
-                      ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            UrduAwareText(
+                              DateFormat('dd MMM yyyy • hh:mm a').format(tx.date),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            if (tx.items.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              const Text('•',
+                                  style: TextStyle(
+                                      color: Colors.grey,
+                                      fontSize: 10)),
+                              const SizedBox(width: 6),
+                              UrduAwareText(
+                                isUrdu
+                                    ? '${tx.items.length} اشیاء'
+                                    : '${tx.items.length} items',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (isCashCustomer &&
+                            partyPhone?.isNotEmpty == true) ...[
+                          const SizedBox(height: 3),
+                          UrduAwareText(
+                            Formatters.displayPhone(partyPhone!),
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    if (idx < dayBills.length - 1)
-                      const Divider(height: 1, color: Color(0xFFEEF1F5)),
-                  ],
-                );
-              }),
-
-              const Divider(height: 1, color: Color(0xFFEEF1F5)),
-
-              // Bottom Total Row
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                decoration: BoxDecoration(
-                  color: AppTheme.themeColor.withValues(alpha: 0.06),
-                  borderRadius:
-                      const BorderRadius.vertical(bottom: Radius.circular(20)),
-                ),
-                child: Row(
-                  children: [
-                    UrduAwareText(
-                      showOutstanding
-                          ? (isUrdu ? 'اس دن کا بقایا:' : 'Pending Total:')
-                          : (isUrdu ? 'اس دن کا کل ٹوٹل:' : 'Day Total:'),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.textSecondary,
-                        fontFamily: fontFamily,
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      UrduAwareText(
+                        Formatters.formatAmountWithCurrency(displayAmount),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14.5,
+                          color: AppTheme.incomeColor,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    UrduAwareText(
-                      '${Formatters.formatAmountWithCurrency(dayTotalAmount)}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        color: AppTheme.darkColor,
+                      if (isUdhaar) ...[
+                        const SizedBox(height: 2),
+                        UrduAwareText(
+                          '${isUrdu ? 'بقایا:' : 'Due:'} ${Formatters.formatAmountWithCurrency(outstanding)}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.expenseColor,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 2),
+                      UrduAwareText(
+                        '${isUrdu ? 'نفع:' : 'Profit:'} ${Formatters.formatAmountWithCurrency(txProfit)}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.verifiedGold,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    UrduAwareText(
-                      '${isUrdu ? 'نفع:' : 'Profit:'} ${Formatters.formatAmountWithCurrency(dayTotalProfit)}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.verifiedGold,
-                      ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -445,7 +581,6 @@ class _CustomerBillsScreenState extends State<CustomerBillsScreen>
 
     final allTransactions = databaseService.getAllTransactions();
 
-    // Only Quick Bill transactions (صرف فوری بل والی انٹریز)
     final quickBillTransactions = allTransactions
         .where((t) => t.isQuickBill && t.type == 'income')
         .toList()
@@ -472,13 +607,42 @@ class _CustomerBillsScreenState extends State<CustomerBillsScreen>
       outstandingByBill.addAll(ledger.outstandingQuickBills);
     }
 
-    final cashSales = quickBillTransactions
-        .where((t) => (outstandingByBill[t.id] ?? 0) <= 0.01)
-        .toList();
+    final now = DateTime.now();
+    final todayKey = DateFormat('yyyy-MM-dd').format(now);
+    final currentMonthKey = DateFormat('yyyy-MM').format(now);
+    final thirtyDaysAgo = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 30));
 
-    final creditSales = quickBillTransactions
+    // Daily Stats
+    final todayBills = quickBillTransactions.where(
+        (t) => DateFormat('yyyy-MM-dd').format(t.date) == todayKey).toList();
+    final todaySales = todayBills.fold(0.0, (s, t) => s + _getTxDisplayAmount(t));
+    final todayCashSales = todayBills
+        .where((t) => (outstandingByBill[t.id] ?? 0) <= 0.01)
+        .fold(0.0, (s, t) => s + _getTxDisplayAmount(t));
+    final todayCreditSales = todayBills
         .where((t) => (outstandingByBill[t.id] ?? 0) > 0.01)
-        .toList();
+        .fold(0.0, (s, t) => s + _getTxDisplayAmount(t));
+    final todayProfit = todayBills.fold(0.0, (s, t) => s + _calculateTxProfit(t, stockService));
+    final todayCount = todayBills.length;
+
+    // Monthly Stats
+    final monthBills = quickBillTransactions.where(
+        (t) => DateFormat('yyyy-MM').format(t.date) == currentMonthKey).toList();
+    final monthSales = monthBills.fold(0.0, (s, t) => s + _getTxDisplayAmount(t));
+    final monthCashSales = monthBills
+        .where((t) => (outstandingByBill[t.id] ?? 0) <= 0.01)
+        .fold(0.0, (s, t) => s + _getTxDisplayAmount(t));
+    final monthCreditSales = monthBills
+        .where((t) => (outstandingByBill[t.id] ?? 0) > 0.01)
+        .fold(0.0, (s, t) => s + _getTxDisplayAmount(t));
+    final monthProfit = monthBills.fold(0.0, (s, t) => s + _calculateTxProfit(t, stockService));
+    final monthCount = monthBills.length;
+
+    final recentBills = quickBillTransactions.where((t) {
+      return t.date.isAfter(thirtyDaysAgo) ||
+          DateFormat('yyyy-MM-dd').format(t.date) ==
+              DateFormat('yyyy-MM-dd').format(thirtyDaysAgo);
+    }).toList();
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
@@ -487,137 +651,77 @@ class _CustomerBillsScreenState extends State<CustomerBillsScreen>
         isUrdu: isUrdu,
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            // ── Sliding Button Toggle Strip ──
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.slateColor,
-                  borderRadius: BorderRadius.circular(12),
-                ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildSummaryHeroCard(
+                isUrdu: isUrdu,
+                fontFamily: fontFamily,
+                todaySales: todaySales,
+                todayCashSales: todayCashSales,
+                todayCreditSales: todayCreditSales,
+                todayProfit: todayProfit,
+                todayCount: todayCount,
+                monthSales: monthSales,
+                monthCashSales: monthCashSales,
+                monthCreditSales: monthCreditSales,
+                monthProfit: monthProfit,
+                monthCount: monthCount,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          _tabController.animateTo(0);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          decoration: BoxDecoration(
-                            color: _tabController.index == 0
-                                ? Colors.white
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: _tabController.index == 0
-                                ? [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.12),
-                                      blurRadius: 4,
-                                      offset: const Offset(0, 2),
-                                    )
-                                  ]
-                                : [],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                PhosphorIcons.money(),
-                                size: 16,
-                                color: _tabController.index == 0
-                                    ? AppTheme.incomeColor
-                                    : Colors.white,
-                              ),
-                              const SizedBox(width: 6),
-                              UrduAwareText(
-                                isUrdu ? 'نقد سیل' : 'Cash Sales',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                  fontFamily: fontFamily,
-                                  color: _tabController.index == 0
-                                      ? AppTheme.incomeColor
-                                      : Colors.white,
-                                ),
-                              ),
-                            ],
+                    Row(
+                      children: [
+                        Icon(PhosphorIcons.clockCounterClockwise(),
+                            size: 18, color: AppTheme.themeColor),
+                        const SizedBox(width: 6),
+                        UrduAwareText(
+                          isUrdu ? 'گزشتہ 30 دن کی سیل ہسٹری' : 'Last 30 Days Sales History',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.darkColor,
+                            fontFamily: fontFamily,
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          _tabController.animateTo(1);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          decoration: BoxDecoration(
-                            color: _tabController.index == 1
-                                ? Colors.white
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: _tabController.index == 1
-                                ? [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.12),
-                                      blurRadius: 4,
-                                      offset: const Offset(0, 2),
-                                    )
-                                  ]
-                                : [],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                PhosphorIcons.creditCard(),
-                                size: 16,
-                                color: _tabController.index == 1
-                                    ? AppTheme.expenseColor
-                                    : Colors.white,
-                              ),
-                              const SizedBox(width: 6),
-                              UrduAwareText(
-                                isUrdu ? 'ادھار سیل' : 'Credit Sales',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                  fontFamily: fontFamily,
-                                  color: _tabController.index == 1
-                                      ? AppTheme.expenseColor
-                                      : Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppTheme.themeColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: UrduAwareText(
+                        isUrdu
+                            ? 'کل ${recentBills.length} بل'
+                            : 'Total ${recentBills.length} bills',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.themeColor,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _buildBillsList(context, cashSales, isUrdu, fontFamily,
-                      stockService, databaseService),
-                  _buildBillsList(context, creditSales, isUrdu, fontFamily,
-                      stockService, databaseService,
-                      showOutstanding: true,
-                      outstandingByBill: outstandingByBill),
-                ],
+              _buildBillsList(
+                context,
+                recentBills,
+                isUrdu,
+                fontFamily,
+                stockService,
+                databaseService,
+                outstandingByBill: outstandingByBill,
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
       ),
     );

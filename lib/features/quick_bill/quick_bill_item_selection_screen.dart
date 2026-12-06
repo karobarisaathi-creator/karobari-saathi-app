@@ -10,6 +10,7 @@ import 'package:account_app/core/models/stock_item_model.dart';
 import 'package:account_app/core/models/stock_movement_model.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/stock_service.dart';
+import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/constants/quick_bill_constants.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
@@ -164,6 +165,7 @@ class _QuickBillItemSelectionScreenState
   }
 
   String _activeCategory = _allCategories;
+  bool _showCategoryStrip = false;
   String _query = '';
   bool _showSearch = false;
   bool _isCustomItemExpanded = false;
@@ -187,6 +189,24 @@ class _QuickBillItemSelectionScreenState
     _customNameCtrl.dispose();
     _customRateCtrl.dispose();
     super.dispose();
+  }
+
+  void _recordRecentItem(String key) {
+    try {
+      final dbService = Provider.of<DatabaseService>(context, listen: false);
+      final recentKeys = List<String>.from(
+        dbService.getSetting('recent_quick_bill_items', defaultValue: <String>[])
+                as List? ??
+            [],
+      );
+      recentKeys.remove(key);
+      recentKeys.insert(0, key);
+      if (recentKeys.length > 25) {
+        recentKeys.removeLast();
+      }
+      dbService.saveSetting('recent_quick_bill_items', recentKeys);
+      if (mounted) setState(() {});
+    } catch (_) {}
   }
 
   // ═════════════════════════════════════════════════════════════
@@ -316,6 +336,12 @@ class _QuickBillItemSelectionScreenState
         isUrdu ? 'پہلے کوئی اشیاء منتخب کریں' : 'Select at least one item',
       );
       return;
+    }
+
+    for (final line in allLines) {
+      if (line.stockItemId != null && line.stockItemId!.isNotEmpty) {
+        _recordRecentItem('stock:${line.stockItemId}');
+      }
     }
 
     final previewRoute = MaterialPageRoute(
@@ -484,6 +510,40 @@ class _QuickBillItemSelectionScreenState
         isUrdu: isUrdu,
         showBackButton: false,
         actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: AppTheme.darkColor,
+                backgroundColor: Colors.transparent,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () {
+                setState(() => _showCategoryStrip = !_showCategoryStrip);
+              },
+              icon: Icon(
+                PhosphorIcons.funnel(),
+                size: 15,
+                color: _activeCategory != _allCategories
+                    ? AppTheme.themeColor
+                    : AppTheme.textSecondary,
+              ),
+              label: UrduAwareText(
+                _activeCategory == _allCategories
+                    ? (isUrdu ? 'کیٹگری' : 'Category')
+                    : _formatCategoryLabel(_activeCategory, isUrdu),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: fontFamily,
+                  color: _activeCategory != _allCategories
+                      ? AppTheme.themeColor
+                      : AppTheme.darkColor,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: _isCustomItemExpanded
                 ? (isUrdu ? 'بند کریں' : 'Close custom item')
@@ -798,12 +858,17 @@ class _QuickBillItemSelectionScreenState
                 child: _buildSearchBar(isUrdu, fontFamily),
               ),
 
-            // ═══ Category Strip ═══
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-              child: _buildCategoryStrip(categories, catalogList, isUrdu, fontFamily),
-            ),
-            const SizedBox(height: 7),
+            // ═══ Recent Items Horizontal Slider (Left-Right Slider) ═══
+            _buildRecentItemsHorizontalSlider(catalogList, isUrdu, fontFamily),
+
+            // ═══ Category Strip (Toggleable) ═══
+            if (_showCategoryStrip) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                child: _buildCategoryStrip(categories, catalogList, isUrdu, fontFamily),
+              ),
+              const SizedBox(height: 7),
+            ],
 
             // ═══ Items List ═══
             stockService.isLoading
@@ -912,6 +977,78 @@ class _QuickBillItemSelectionScreenState
   }
 
   // ═════════════════════════════════════════════════════════════
+  // Recent Items Horizontal Slider (Left-Right Slider)
+  // ═════════════════════════════════════════════════════════════
+  Widget _buildRecentItemsHorizontalSlider(
+    List<_QuickBillCatalogItem> catalogList,
+    bool isUrdu,
+    String? fontFamily,
+  ) {
+    try {
+      final dbService = Provider.of<DatabaseService>(context, listen: false);
+      final recentKeys = List<String>.from(
+        dbService.getSetting('recent_quick_bill_items', defaultValue: <String>[])
+                as List? ??
+            [],
+      );
+      if (recentKeys.isEmpty) return const SizedBox.shrink();
+
+      final catalogMap = {for (var item in catalogList) item.key: item};
+      final recentItems = <_QuickBillCatalogItem>[];
+      for (final key in recentKeys) {
+        final item = catalogMap[key];
+        if (item != null) recentItems.add(item);
+      }
+
+      if (recentItems.isEmpty) return const SizedBox.shrink();
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+            child: Row(
+              children: [
+                Icon(PhosphorIcons.clockCounterClockwise(),
+                    size: 16, color: AppTheme.themeColor),
+                const SizedBox(width: 6),
+                UrduAwareText(
+                  isUrdu ? 'ریسنٹ اشیاء' : 'Recent Items',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.darkColor,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 180,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              itemCount: recentItems.length,
+              itemBuilder: (context, index) {
+                final e = recentItems[index];
+                return Container(
+                  width: 138,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  child: _buildItemCard(e, isUrdu),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+      );
+    } catch (_) {
+      return const SizedBox.shrink();
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════
   // MANUAL ITEM CARD — کسٹم اینٹری لسٹ کارڈ
   // ═════════════════════════════════════════════════════════════
   Widget _buildManualItemCard(
@@ -992,7 +1129,10 @@ class _QuickBillItemSelectionScreenState
                     isActive: categories[i] == _activeCategory,
                     fontFamily: fontFamily,
                     onTap: () =>
-                        setState(() => _activeCategory = categories[i]),
+                        setState(() {
+                          _activeCategory = categories[i];
+                          _showCategoryStrip = false;
+                        }),
                   ),
                 ],
               ],
@@ -1099,6 +1239,9 @@ class _QuickBillItemSelectionScreenState
               ? line.quantity + 1
               : (line.quantity + 1).clamp(0.0, maximum);
         });
+        if (e.stockItemId != null) {
+          _recordRecentItem(e.key);
+        }
       },
       onDecrement: () {
         setState(() =>

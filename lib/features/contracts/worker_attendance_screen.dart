@@ -30,17 +30,50 @@ class WorkerAttendanceScreen extends StatefulWidget {
 class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
   DateTime _selectedDate = DateTime.now();
   WorkerPayrollPeriod _period = WorkerPayrollPeriod.monthly;
+  int _historyMonthsCount = 1;
   bool _isSaving = false;
   bool _ledgerReconcileStarted = false;
+  bool _attendanceInputsInitialized = false;
+  final TextEditingController _hoursWorkedController = TextEditingController();
+  final TextEditingController _overtimeHoursController =
+      TextEditingController();
+  final TextEditingController _quantityProducedController =
+      TextEditingController();
+  final TextEditingController _attendanceNoteController =
+      TextEditingController();
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_attendanceInputsInitialized) {
+      _attendanceInputsInitialized = true;
+      _loadAttendanceInputs();
+    }
     if (_ledgerReconcileStarted) return;
     _ledgerReconcileStarted = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _reconcileLedger();
     });
+  }
+
+  @override
+  void dispose() {
+    _hoursWorkedController.dispose();
+    _overtimeHoursController.dispose();
+    _quantityProducedController.dispose();
+    _attendanceNoteController.dispose();
+    super.dispose();
+  }
+
+  void _loadAttendanceInputs() {
+    final record = Provider.of<WorkerPayrollService>(context, listen: false)
+        .getAttendance(widget.worker.id, _selectedDate);
+    _pendingStatus = record?.status;
+    _hoursWorkedController.text = record?.hoursWorked.toString() ?? '';
+    _overtimeHoursController.text = record?.overtimeHours.toString() ?? '';
+    _quantityProducedController.text =
+        record?.quantityProduced.toString() ?? '';
+    _attendanceNoteController.text = record?.note ?? '';
   }
 
   Future<void> _reconcileLedger() async {
@@ -49,6 +82,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
           .reconcileWorkerLedger(
         workerId: widget.worker.id,
         databaseService: Provider.of<DatabaseService>(context, listen: false),
+        contractService: Provider.of<ContractService>(context, listen: false),
       );
     } catch (error) {
       if (!mounted) return;
@@ -84,31 +118,81 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     );
   }
 
+  Widget _workInput({
+    required TextEditingController controller,
+    required String label,
+    required ValueChanged<String> onChanged,
+    bool isNumeric = true,
+  }) =>
+      TextField(
+        controller: controller,
+        onChanged: onChanged,
+        keyboardType: isNumeric
+            ? const TextInputType.numberWithOptions(decimal: true)
+            : TextInputType.text,
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: true,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+
+  double? _parseWorkAmount(String value) {
+    if (value.trim().isEmpty) return 0;
+    final amount = Formatters.tryParseAmount(value, allowDecimals: true) ??
+        double.tryParse(value);
+    if (amount == null || !amount.isFinite || amount < 0) return null;
+    return amount;
+  }
+
   Widget _buildContent(WorkerPayrollService service, bool isUrdu) {
     final dateRecord = service.getAttendance(widget.worker.id, _selectedDate);
     final rate = service.getRateForDate(widget.worker.id, _selectedDate);
-    final range = _periodRange(_selectedDate, _period);
     final workerAttendance = service.getAttendanceForWorker(widget.worker.id);
     final workerRates = service.getRatesForWorker(widget.worker.id);
     final workerPayments = service.getPaymentsForWorker(widget.worker.id);
-    final periodAttendance = workerAttendance
-        .where((record) => _withinRange(record.date, range.$1, range.$2));
-    final periodPayments = workerPayments
-        .where((payment) => _withinRange(payment.date, range.$1, range.$2));
-    final periodEarned = WorkerPayrollCalculator.totalEarned(
-      periodAttendance,
-      workerRates,
-      from: range.$1,
-      through: range.$2,
+    final historyEnd = DateTime(_selectedDate.year, _selectedDate.month + 1, 0);
+    final historyStart = DateTime(
+        _selectedDate.year, _selectedDate.month - (_historyMonthsCount - 1), 1);
+    final historyAttendance = workerAttendance
+        .where((record) => _withinRange(record.date, historyStart, historyEnd))
+        .toList();
+    final historyPayments = workerPayments
+        .where(
+            (payment) => _withinRange(payment.date, historyStart, historyEnd))
+        .toList();
+    final historyAdjustments = service
+        .getAdjustmentsForWorker(widget.worker.id)
+        .where((entry) => _withinRange(entry.date, historyStart, historyEnd))
+        .toList();
+    final presentDays = workerAttendance.fold<double>(
+      0,
+      (total, record) =>
+          total +
+          (record.status == WorkerAttendanceStatus.present
+              ? 1
+              : record.status == WorkerAttendanceStatus.halfDay
+                  ? 0.5
+                  : 0),
     );
-    final presentCount = periodAttendance
-        .where((record) => record.status == WorkerAttendanceStatus.present)
-        .length;
-    final totalEarned =
-        WorkerPayrollCalculator.totalEarned(workerAttendance, workerRates);
-    final totalPaid =
-        workerPayments.fold(0.0, (total, payment) => total + payment.amount);
-    final outstanding = totalEarned - totalPaid;
+    final allTimeAdjustments =
+        service.getAdjustmentsForWorker(widget.worker.id);
+    final allTimeEarned = WorkerPayrollCalculator.totalEarned(
+          workerAttendance,
+          workerRates,
+        ) +
+        _adjustmentTotal(
+          allTimeAdjustments,
+          WorkerPayrollAdjustmentType.fixedWork,
+        ) -
+        _adjustmentTotal(
+          allTimeAdjustments,
+          WorkerPayrollAdjustmentType.deduction,
+        );
+    final allTimePaid = workerPayments
+        .where((payment) => payment.type != WorkerWagePaymentType.bonus)
+        .fold(0.0, (total, payment) => total + payment.amount);
+    final outstanding = allTimeEarned - allTimePaid;
 
     return ListView(
       padding: const EdgeInsets.all(8),
@@ -117,11 +201,10 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
           service: service,
           rate: rate,
           isUrdu: isUrdu,
-          periodEarned: periodEarned,
-          periodPaid: periodPayments.fold(
-              0.0, (total, payment) => total + payment.amount),
+          periodEarned: allTimeEarned,
+          periodPaid: allTimePaid,
           outstanding: outstanding,
-          presentCount: presentCount,
+          presentDays: presentDays,
         ),
         const SizedBox(height: 8),
         _sectionCard(
@@ -160,24 +243,120 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _attendanceChoice(
-                      isUrdu ? 'حاضر' : 'Present',
-                      WorkerAttendanceStatus.present,
-                      _pendingStatus ?? dateRecord?.status,
-                    ),
+              DropdownButtonFormField<WorkerAttendanceStatus>(
+                initialValue: _pendingStatus ??
+                    dateRecord?.status ??
+                    WorkerAttendanceStatus.present,
+                dropdownColor: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                elevation: 6,
+                icon: Icon(
+                  PhosphorIcons.caretDown(),
+                  color: AppTheme.themeColor,
+                  size: 18,
+                ),
+                style: TextStyle(
+                  color: AppTheme.darkColor,
+                  fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                  fontSize: 14,
+                ),
+                decoration: InputDecoration(
+                  labelText: isUrdu ? 'حاضری کی صورتحال' : 'Attendance status',
+                  labelStyle: TextStyle(
+                    fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                    color: Colors.grey.shade600,
+                    fontSize: 13,
+                    fontWeight: isUrdu ? FontWeight.bold : FontWeight.normal,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _attendanceChoice(
-                      isUrdu ? 'غیر حاضر' : 'Absent',
-                      WorkerAttendanceStatus.absent,
-                      _pendingStatus ?? dateRecord?.status,
-                    ),
+                  isDense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  fillColor: Colors.white,
+                  filled: true,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12.0),
+                    borderSide: BorderSide(color: Colors.grey[300]!),
                   ),
-                ],
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12.0),
+                    borderSide: BorderSide(color: Colors.grey[300]!),
+                  ),
+                  focusedBorder: const OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(12.0)),
+                    borderSide:
+                        BorderSide(color: AppTheme.themeColor, width: 1.5),
+                  ),
+                ),
+                items: WorkerAttendanceStatus.values
+                    .map(
+                      (status) => DropdownMenuItem(
+                        value: status,
+                        child: Row(
+                          children: [
+                            Icon(
+                              _statusIcon(status),
+                              size: 18,
+                              color: _statusColor(status),
+                            ),
+                            const SizedBox(width: 8),
+                            UrduAwareText(
+                              _attendanceStatusLabel(status, isUrdu),
+                              style: TextStyle(
+                                fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.darkColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (status) {
+                  if (status != null) {
+                    setState(() => _pendingStatus = status);
+                  }
+                },
+              ),
+              if (rate?.type == WorkerWageType.hourly) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _workInput(
+                        controller: _hoursWorkedController,
+                        label: isUrdu ? 'کام کے گھنٹے' : 'Regular hours',
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _workInput(
+                        controller: _overtimeHoursController,
+                        label: isUrdu ? 'اوورٹائم گھنٹے' : 'Overtime hours',
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (rate?.type == WorkerWageType.pieceRate ||
+                  rate?.type == WorkerWageType.fixedWork) ...[
+                const SizedBox(height: 10),
+                _workInput(
+                  controller: _quantityProducedController,
+                  label:
+                      '${isUrdu ? 'مکمل مقدار' : 'Completed quantity'} (${rate?.pieceUnit ?? 'piece'})',
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
+              const SizedBox(height: 10),
+              _workInput(
+                controller: _attendanceNoteController,
+                label: isUrdu ? 'کام کی تفصیل / نوٹ' : 'Work details / note',
+                isNumeric: false,
+                onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 12),
               AppButton(
@@ -213,11 +392,12 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
         _historySection(
           isUrdu: isUrdu,
           service: service,
-          attendance: periodAttendance.toList(),
-          payments: periodPayments.toList(),
+          attendance: historyAttendance,
+          payments: historyPayments,
+          adjustments: historyAdjustments,
           rates: workerRates,
-          rangeStart: range.$1,
-          rangeEnd: range.$2,
+          rangeStart: historyStart,
+          rangeEnd: historyEnd,
         ),
       ],
     );
@@ -230,10 +410,10 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     required double periodEarned,
     required double periodPaid,
     required double outstanding,
-    required int presentCount,
+    required double presentDays,
   }) =>
       Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [AppTheme.slateColor, Color(0xFFB77B18)],
@@ -245,32 +425,55 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ProfileInfoWidget(
-              name: widget.worker.name,
-              phone: widget.worker.phone,
-              profileImage: widget.worker.profileImage,
-              category: widget.worker.profession?.trim().isNotEmpty == true
-                  ? widget.worker.profession!.trim()
-                  : widget.worker.category,
-              address: widget.worker.address,
-              isCategoryInline: true,
-              textColor: Colors.white,
-              subtitleColor: Colors.white70,
-              addressColor: Colors.white70,
-              categoryColor: Colors.white,
-              customSize: 44,
-              suffix: Icon(
-                PhosphorIcons.identificationCard(),
-                color: Colors.white70,
-                size: 22,
-              ),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 48),
+                  child: ProfileInfoWidget(
+                    name: widget.worker.name,
+                    phone: widget.worker.phone,
+                    profileImage: widget.worker.profileImage,
+                    category:
+                        widget.worker.profession?.trim().isNotEmpty == true
+                            ? widget.worker.profession!.trim()
+                            : widget.worker.category,
+                    address: widget.worker.address,
+                    isLarge: false,
+                    isCategoryInline: true,
+                    isVerticalCategory: false,
+                    verticalSpacing: 2.0,
+                    phoneVerticalSpacing: 4.0,
+                    textColor: Colors.white,
+                    subtitleColor: Colors.white70,
+                    addressColor: Colors.white70,
+                    categoryColor: Colors.white,
+                    avatarVerticalOffset: -2,
+                    customSize: 42,
+                    borderRadius: 8,
+                  ),
+                ),
+                PositionedDirectional(
+                  top: -2,
+                  end: 0,
+                  child: IconButton(
+                    tooltip: isUrdu ? 'اجرت کی شرح مقرر کریں' : 'Set wage rate',
+                    icon: Icon(
+                      PhosphorIcons.sliders(PhosphorIconsStyle.bold),
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                    onPressed: () => _showWageRateDialog(service, rate, isUrdu),
+                  ),
+                ),
+              ],
             ),
             const Divider(color: Colors.white24, height: 20),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  flex: 3,
+                  flex: 5,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -286,7 +489,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                       UrduAwareText(
                         rate == null
                             ? (isUrdu ? 'اجرت مقرر نہیں' : 'No wage rate set')
-                            : '${Formatters.formatAmountWithCurrency(rate.amount)} / ${_rateLabel(rate.type, isUrdu)} • ${isUrdu ? 'لاگو از' : 'From'} ${Formatters.formatDate(rate.effectiveFrom)}',
+                            : '${Formatters.formatAmountWithCurrency(rate.amount)} / ${_rateLabel(rate.type, isUrdu)}${rate.type == WorkerWageType.pieceRate || rate.type == WorkerWageType.fixedWork ? ' (${rate.pieceUnit})' : ''}${rate.type == WorkerWageType.hourly ? ' · ${rate.overtimeMultiplier}x OT' : ''} • ${isUrdu ? 'لاگو از' : 'From'} ${Formatters.formatDate(rate.effectiveFrom)}',
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w900,
@@ -303,7 +506,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                   margin: const EdgeInsets.symmetric(horizontal: 10),
                 ),
                 Expanded(
-                  flex: 2,
+                  flex: 3,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -314,10 +517,13 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
+                        maxLines: 1,
                       ),
                       const SizedBox(height: 2),
                       UrduAwareText(
-                        '$presentCount ${isUrdu ? 'دن (حاضر)' : 'days (present)'}',
+                        presentDays == presentDays.roundToDouble()
+                            ? presentDays.toStringAsFixed(0)
+                            : presentDays.toStringAsFixed(1),
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w900,
@@ -359,8 +565,8 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                 Expanded(
                   child: _headerMetricItem(
                     title: outstanding < 0
-                        ? (isUrdu ? 'ایڈوانس' : 'Advance')
-                        : (isUrdu ? 'بقایا' : 'Due'),
+                        ? (isUrdu ? 'کل ایڈوانس' : 'Total advance')
+                        : (isUrdu ? 'کل بقایا' : 'Total due'),
                     value:
                         Formatters.formatAmountWithCurrency(outstanding.abs()),
                   ),
@@ -368,32 +574,15 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
               ],
             ),
             const Divider(color: Colors.white24, height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: AppButton(
-                    text: isUrdu ? 'شرح مقرر کریں' : 'Set rate',
-                    icon: PhosphorIcons.pencilSimple(),
-                    size: AppButtonSize.small,
-                    variant: AppButtonVariant.outlined,
-                    borderColor: Colors.white,
-                    textColor: Colors.black,
-                    isFullWidth: true,
-                    onPressed: () => _showWageRateDialog(service, rate, isUrdu),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: AppButton(
-                    text: isUrdu ? 'اجرت ادا کریں' : 'Record wage payment',
-                    icon: PhosphorIcons.handCoins(),
-                    size: AppButtonSize.small,
-                    color: AppTheme.themeColor,
-                    isFullWidth: true,
-                    onPressed: () => _showPaymentDialog(isUrdu),
-                  ),
-                ),
-              ],
+            AppButton(
+              text: isUrdu ? 'کٹوتی / اندراج' : 'Deduction / Entry',
+              icon: PhosphorIcons.plusCircle(),
+              size: AppButtonSize.small,
+              variant: AppButtonVariant.outlined,
+              borderColor: Colors.white,
+              textColor: Colors.black,
+              isFullWidth: true,
+              onPressed: () => _openPayrollAdjustmentScreen(),
             ),
           ],
         ),
@@ -429,6 +618,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     required String title,
     required IconData icon,
     required Widget child,
+    String? trailingText,
   }) =>
       Container(
         padding: const EdgeInsets.all(14),
@@ -441,17 +631,31 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Icon(icon, size: 18, color: AppTheme.slateColor),
-                const SizedBox(width: 8),
-                UrduAwareText(
-                  title,
-                  style: const TextStyle(
-                    color: AppTheme.darkColor,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                  ),
+                Row(
+                  children: [
+                    Icon(icon, size: 18, color: AppTheme.slateColor),
+                    const SizedBox(width: 8),
+                    UrduAwareText(
+                      title,
+                      style: const TextStyle(
+                        color: AppTheme.darkColor,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
                 ),
+                if (trailingText != null)
+                  UrduAwareText(
+                    trailingText,
+                    style: const TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 12),
@@ -466,14 +670,22 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     WorkerAttendanceStatus? selected,
   ) {
     final isSelected = choice == selected;
-    final color = choice == WorkerAttendanceStatus.present
-        ? AppTheme.incomeColor
-        : AppTheme.expenseColor;
+    final color = switch (choice) {
+      WorkerAttendanceStatus.present => AppTheme.incomeColor,
+      WorkerAttendanceStatus.halfDay => AppTheme.themeColor,
+      WorkerAttendanceStatus.paidLeave => AppTheme.slateColor,
+      WorkerAttendanceStatus.unpaidLeave => AppTheme.textSecondary,
+      WorkerAttendanceStatus.absent => AppTheme.expenseColor,
+    };
     return AppButton(
       text: title,
-      icon: choice == WorkerAttendanceStatus.present
-          ? PhosphorIcons.checkCircle()
-          : PhosphorIcons.xCircle(),
+      icon: switch (choice) {
+        WorkerAttendanceStatus.present => PhosphorIcons.checkCircle(),
+        WorkerAttendanceStatus.halfDay => PhosphorIcons.clock(),
+        WorkerAttendanceStatus.paidLeave => PhosphorIcons.calendarCheck(),
+        WorkerAttendanceStatus.unpaidLeave => PhosphorIcons.calendarX(),
+        WorkerAttendanceStatus.absent => PhosphorIcons.xCircle(),
+      },
       variant:
           isSelected ? AppButtonVariant.primary : AppButtonVariant.outlined,
       size: AppButtonSize.small,
@@ -485,12 +697,69 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     );
   }
 
+  String _attendanceStatusLabel(
+    WorkerAttendanceStatus status,
+    bool isUrdu,
+  ) {
+    switch (status) {
+      case WorkerAttendanceStatus.present:
+        return isUrdu ? 'حاضر' : 'Present';
+      case WorkerAttendanceStatus.halfDay:
+        return isUrdu ? 'آدھا دن' : 'Half day';
+      case WorkerAttendanceStatus.paidLeave:
+        return isUrdu ? 'تنخواہ والی چھٹی' : 'Paid leave';
+      case WorkerAttendanceStatus.unpaidLeave:
+        return isUrdu ? 'بغیر تنخواہ چھٹی' : 'Unpaid leave';
+      case WorkerAttendanceStatus.absent:
+        return isUrdu ? 'غیر حاضر' : 'Absent';
+    }
+  }
+
+  IconData _statusIcon(WorkerAttendanceStatus status) {
+    switch (status) {
+      case WorkerAttendanceStatus.present:
+        return PhosphorIcons.checkCircle(PhosphorIconsStyle.fill);
+      case WorkerAttendanceStatus.halfDay:
+        return PhosphorIcons.clock(PhosphorIconsStyle.fill);
+      case WorkerAttendanceStatus.paidLeave:
+        return PhosphorIcons.sun(PhosphorIconsStyle.fill);
+      case WorkerAttendanceStatus.unpaidLeave:
+        return PhosphorIcons.prohibit(PhosphorIconsStyle.fill);
+      case WorkerAttendanceStatus.absent:
+        return PhosphorIcons.xCircle(PhosphorIconsStyle.fill);
+    }
+  }
+
+  Color _statusColor(WorkerAttendanceStatus status) {
+    switch (status) {
+      case WorkerAttendanceStatus.present:
+        return AppTheme.greenColor;
+      case WorkerAttendanceStatus.halfDay:
+        return AppTheme.verifiedGold;
+      case WorkerAttendanceStatus.paidLeave:
+        return Colors.blue;
+      case WorkerAttendanceStatus.unpaidLeave:
+        return Colors.orange;
+      case WorkerAttendanceStatus.absent:
+        return AppTheme.expenseColor;
+    }
+  }
+
   WorkerAttendanceStatus? _pendingStatus;
 
   bool _hasAttendanceChanged(WorkerAttendanceRecord? dateRecord) {
-    if (_pendingStatus == null) return false;
-    if (dateRecord == null) return true;
-    return _pendingStatus != dateRecord.status;
+    if (dateRecord == null) return _pendingStatus != null;
+    final hours = _parseWorkAmount(_hoursWorkedController.text);
+    final overtime = _parseWorkAmount(_overtimeHoursController.text);
+    final quantity = _parseWorkAmount(_quantityProducedController.text);
+    return (_pendingStatus != null && _pendingStatus != dateRecord.status) ||
+        hours == null ||
+        overtime == null ||
+        quantity == null ||
+        hours != dateRecord.hoursWorked ||
+        overtime != dateRecord.overtimeHours ||
+        quantity != dateRecord.quantityProduced ||
+        _attendanceNoteController.text.trim() != dateRecord.note;
   }
 
   Future<void> _saveAttendance(
@@ -498,20 +767,37 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     WorkerAttendanceStatus initialStatus,
     bool isUrdu,
   ) async {
+    final hours = _parseWorkAmount(_hoursWorkedController.text);
+    final overtime = _parseWorkAmount(_overtimeHoursController.text);
+    final quantity = _parseWorkAmount(_quantityProducedController.text);
+    if (hours == null || overtime == null || quantity == null) {
+      AppToast.warning(
+        context,
+        isUrdu
+            ? 'گھنٹے اور مقدار صفر یا اس سے زیادہ درست عدد ہونے چاہئیں'
+            : 'Hours and quantity must be valid non-negative numbers',
+      );
+      return;
+    }
     setState(() => _isSaving = true);
     String? activityFeedError;
     try {
       final status = _pendingStatus ?? initialStatus;
-      final isFirstPresentEntry = status == WorkerAttendanceStatus.present &&
-          !service
-              .getAttendanceForWorker(widget.worker.id)
-              .any((record) => record.status == WorkerAttendanceStatus.present);
+      final isFirstPresentEntry = (status == WorkerAttendanceStatus.present ||
+              status == WorkerAttendanceStatus.halfDay) &&
+          !service.getAttendanceForWorker(widget.worker.id).any((record) =>
+              record.status == WorkerAttendanceStatus.present ||
+              record.status == WorkerAttendanceStatus.halfDay);
       final agreedRate =
           service.getRateForDate(widget.worker.id, _selectedDate);
       await service.saveAttendance(
         workerId: widget.worker.id,
         date: _selectedDate,
         status: status,
+        hoursWorked: hours,
+        overtimeHours: overtime,
+        quantityProduced: quantity,
+        note: _attendanceNoteController.text,
         databaseService: Provider.of<DatabaseService>(context, listen: false),
       );
       if (!mounted) return;
@@ -561,84 +847,35 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     required WorkerPayrollService service,
     required List<WorkerAttendanceRecord> attendance,
     required List<WorkerWagePayment> payments,
+    required List<WorkerPayrollAdjustment> adjustments,
     required List<WorkerWageRate> rates,
     required DateTime rangeStart,
     required DateTime rangeEnd,
   }) {
-    attendance.sort((a, b) => b.date.compareTo(a.date));
-    payments.sort((a, b) => b.date.compareTo(a.date));
+    const historyFontSize = 13.5;
+
+    final items = <(DateTime, int, Object)>[];
+    for (final record in attendance) {
+      items.add((record.date, 0, record));
+    }
+    for (final payment in payments) {
+      items.add((payment.date, 1, payment));
+    }
+    for (final adjustment in adjustments) {
+      items.add((adjustment.date, 2, adjustment));
+    }
+
+    items.sort((a, b) => b.$1.compareTo(a.$1));
+
     return _sectionCard(
       title: isUrdu ? 'ریکارڈ اور ادائیگیاں' : 'Records & payments',
       icon: PhosphorIcons.clockCounterClockwise(),
+      trailingText:
+          '${Formatters.formatDate(rangeStart)} – ${Formatters.formatDate(rangeEnd)}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Center(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Container(
-                height: 38,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11),
-                  child: IntrinsicHeight(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (int i = 0;
-                            i < WorkerPayrollPeriod.values.length;
-                            i++) ...[
-                          if (i > 0)
-                            Container(width: 1, color: const Color(0xFFE2E8F0)),
-                          Material(
-                            color: WorkerPayrollPeriod.values[i] == _period
-                                ? AppTheme.slateColor
-                                : Colors.transparent,
-                            child: InkWell(
-                              onTap: () => setState(
-                                () => _period = WorkerPayrollPeriod.values[i],
-                              ),
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 14),
-                                alignment: Alignment.center,
-                                child: UrduAwareText(
-                                  _periodLabel(
-                                      WorkerPayrollPeriod.values[i], isUrdu),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight:
-                                        WorkerPayrollPeriod.values[i] == _period
-                                            ? FontWeight.w800
-                                            : FontWeight.w600,
-                                    color:
-                                        WorkerPayrollPeriod.values[i] == _period
-                                            ? Colors.white
-                                            : AppTheme.darkColor,
-                                    fontFamily: isUrdu ? 'NooriNastaleeq' : '',
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          UrduAwareText(
-            '${Formatters.formatDate(rangeStart)} – ${Formatters.formatDate(rangeEnd)}',
-            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-          ),
-          if (attendance.isEmpty && payments.isEmpty)
+          if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 18),
               child: Center(
@@ -650,80 +887,376 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                 ),
               ),
             ),
-          ...attendance.map((record) {
-            final earned = WorkerPayrollCalculator.earningFor(record, rates);
-            final present = record.status == WorkerAttendanceStatus.present;
-            final dayName = Formatters.getDayName(
-              record.date.weekday == 7 ? 1 : record.date.weekday + 1,
-              isUrdu: isUrdu,
-            );
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                present ? PhosphorIcons.checkCircle() : PhosphorIcons.xCircle(),
-                color: present ? AppTheme.incomeColor : AppTheme.expenseColor,
-              ),
-              title: UrduAwareText(
-                '$dayName${isUrdu ? '،' : ','} ${Formatters.formatDate(record.date)} · ${present ? (isUrdu ? 'حاضر' : 'Present') : (isUrdu ? 'غیر حاضر' : 'Absent')}',
-              ),
-              trailing: UrduAwareText(
-                Formatters.formatAmountWithCurrency(earned),
-                style: TextStyle(
-                  color: present ? AppTheme.darkColor : AppTheme.textSecondary,
-                  fontWeight: FontWeight.w800,
+          ...items.map((item) {
+            final kind = item.$2;
+            final entity = item.$3;
+
+            if (kind == 0) {
+              final record = entity as WorkerAttendanceRecord;
+              final earned = WorkerPayrollCalculator.earningFor(record, rates);
+              final absent = record.status == WorkerAttendanceStatus.absent ||
+                  record.status == WorkerAttendanceStatus.unpaidLeave;
+              final statusLabel = _attendanceStatusLabel(record.status, isUrdu);
+              final dayName = Formatters.getDayName(
+                record.date.weekday == 7 ? 1 : record.date.weekday + 1,
+                isUrdu: isUrdu,
+              );
+              final workDetails = [
+                if (record.hoursWorked > 0)
+                  '${isUrdu ? 'گھنٹے' : 'Hours'}: ${record.hoursWorked}',
+                if (record.overtimeHours > 0)
+                  '${isUrdu ? 'اوورٹائم' : 'OT'}: ${record.overtimeHours}',
+                if (record.quantityProduced > 0)
+                  '${isUrdu ? 'مقدار' : 'Qty'}: ${record.quantityProduced}',
+                if (record.note.isNotEmpty) record.note,
+              ].join(' · ');
+
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  _statusIcon(record.status),
+                  color: _statusColor(record.status),
                 ),
-              ),
-              dense: true,
-            );
-          }),
-          ...payments.map((payment) {
-            final dayName = Formatters.getDayName(
-              payment.date.weekday == 7 ? 1 : payment.date.weekday + 1,
-              isUrdu: isUrdu,
-            );
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading:
-                  Icon(PhosphorIcons.handCoins(), color: AppTheme.themeColor),
-              title: UrduAwareText(
-                payment.note.isEmpty
-                    ? (isUrdu ? 'اجرت کی ادائیگی' : 'Wage payment')
-                    : payment.note,
-              ),
-              subtitle: UrduAwareText(
-                '$dayName${isUrdu ? '،' : ','} ${Formatters.formatDate(payment.date)}',
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  UrduAwareText(
+                title: UrduAwareText.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '$statusLabel  •  $dayName  •  ',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: historyFontSize,
+                          color: AppTheme.darkColor,
+                        ),
+                      ),
+                      TextSpan(
+                        text: Formatters.formatDate(record.date),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                subtitle: workDetails.isNotEmpty
+                    ? UrduAwareText(
+                        workDetails,
+                        style: const TextStyle(
+                          fontSize: historyFontSize,
+                          color: AppTheme.textSecondary,
+                        ),
+                      )
+                    : null,
+                trailing: UrduAwareText(
+                  Formatters.formatAmountWithCurrency(earned),
+                  style: TextStyle(
+                    fontSize: historyFontSize,
+                    color: absent ? AppTheme.textSecondary : AppTheme.darkColor,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                dense: true,
+              );
+            } else if (kind == 1) {
+              final payment = entity as WorkerWagePayment;
+              final paymentType = switch (payment.type) {
+                WorkerWagePaymentType.wage => isUrdu ? 'اجرت' : 'Wage',
+                WorkerWagePaymentType.advance => isUrdu ? 'ایڈوانس' : 'Advance',
+                WorkerWagePaymentType.bonus => isUrdu ? 'بونس' : 'Bonus',
+              };
+              final hasPaymentNote = payment.note.isNotEmpty;
+              final paymentTitleText = payment.note.isEmpty
+                  ? (switch (payment.type) {
+                      WorkerWagePaymentType.wage =>
+                        isUrdu ? 'اجرت کی ادائیگی' : 'Wage payment',
+                      WorkerWagePaymentType.advance =>
+                        isUrdu ? 'ایڈوانس' : 'Advance',
+                      WorkerWagePaymentType.bonus =>
+                        isUrdu ? 'بونس کی ادائیگی' : 'Bonus payment',
+                    })
+                  : payment.note;
+              return Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  onLongPress: () =>
+                      _confirmDeletePayment(service, payment, isUrdu),
+                  leading: Icon(
+                    PhosphorIcons.handCoins(),
+                    color: AppTheme.themeColor,
+                  ),
+                  title: UrduAwareText.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '$paymentTitleText  •  ',
+                          style: const TextStyle(
+                            fontSize: historyFontSize,
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.darkColor,
+                          ),
+                        ),
+                        TextSpan(
+                          text: Formatters.formatDate(payment.date),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  subtitle: hasPaymentNote
+                      ? UrduAwareText(
+                          paymentType,
+                          style: const TextStyle(
+                            fontSize: historyFontSize - 1,
+                            color: AppTheme.textSecondary,
+                          ),
+                        )
+                      : null,
+                  trailing: UrduAwareText(
                     Formatters.formatAmountWithCurrency(payment.amount),
                     style: const TextStyle(
+                      fontSize: historyFontSize,
                       color: AppTheme.incomeColor,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  IconButton(
-                    tooltip: isUrdu ? 'ترمیم کریں' : 'Edit',
-                    onPressed: () => _showPaymentDialog(
-                      isUrdu,
-                      paymentToEdit: payment,
+                  dense: true,
+                ),
+              );
+            } else {
+              final adjustment = entity as WorkerPayrollAdjustment;
+              final isDeduction =
+                  adjustment.type == WorkerPayrollAdjustmentType.deduction;
+              final hasAdjustmentNote = adjustment.note.isNotEmpty;
+              final adjustmentTitleText = adjustment.note.isNotEmpty
+                  ? adjustment.note
+                  : _adjustmentTypeLabel(adjustment.type, isUrdu);
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  isDeduction
+                      ? PhosphorIcons.minusCircle()
+                      : PhosphorIcons.plusCircle(),
+                  color: isDeduction
+                      ? AppTheme.expenseColor
+                      : AppTheme.incomeColor,
+                ),
+                title: UrduAwareText.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '$adjustmentTitleText  •  ',
+                        style: const TextStyle(
+                          fontSize: historyFontSize,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.darkColor,
+                        ),
+                      ),
+                      TextSpan(
+                        text: Formatters.formatDate(adjustment.date),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                subtitle: hasAdjustmentNote
+                    ? UrduAwareText(
+                        _adjustmentTypeLabel(adjustment.type, isUrdu),
+                        style: const TextStyle(
+                          fontSize: historyFontSize - 1,
+                          color: AppTheme.textSecondary,
+                        ),
+                      )
+                    : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    UrduAwareText(
+                      '${isDeduction ? '−' : '+'}${Formatters.formatAmountWithCurrency(adjustment.amount)}',
+                      style: TextStyle(
+                        fontSize: historyFontSize,
+                        color: isDeduction
+                            ? AppTheme.expenseColor
+                            : AppTheme.incomeColor,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                    icon: Icon(PhosphorIcons.pencilSimple(),
-                        size: 17, color: AppTheme.themeColor),
-                  ),
-                  IconButton(
-                    tooltip: isUrdu ? 'حذف کریں' : 'Delete',
-                    onPressed: () =>
-                        _confirmDeletePayment(service, payment, isUrdu),
-                    icon: Icon(PhosphorIcons.trash(),
-                        size: 17, color: AppTheme.expenseColor),
-                  ),
-                ],
-              ),
-              dense: true,
-            );
+                    if (adjustment.type != WorkerPayrollAdjustmentType.bonus)
+                      IconButton(
+                        tooltip: isUrdu ? 'ترمیم کریں' : 'Edit',
+                        onPressed: () => _showAdjustmentDialog(
+                          isUrdu,
+                          adjustmentToEdit: adjustment,
+                        ),
+                        icon: Icon(PhosphorIcons.pencilSimple(),
+                            size: 17, color: AppTheme.themeColor),
+                      ),
+                    IconButton(
+                      tooltip: isUrdu ? 'حذف کریں' : 'Delete',
+                      onPressed: () =>
+                          _confirmDeleteAdjustment(service, adjustment, isUrdu),
+                      icon: Icon(PhosphorIcons.trash(),
+                          size: 17, color: AppTheme.expenseColor),
+                    ),
+                  ],
+                ),
+                dense: true,
+              );
+            }
           }),
+          const SizedBox(height: 12),
+          Center(
+            child: TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  _historyMonthsCount++;
+                });
+              },
+              icon: Icon(PhosphorIcons.arrowDown(),
+                  size: 16, color: AppTheme.themeColor),
+              label: UrduAwareText(
+                isUrdu ? 'مزید ریکارڈ دیکھیں' : 'Load more records',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.themeColor,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _adjustmentTypeLabel(
+    WorkerPayrollAdjustmentType type,
+    bool isUrdu,
+  ) {
+    switch (type) {
+      case WorkerPayrollAdjustmentType.bonus:
+        return isUrdu ? 'بونس' : 'Bonus';
+      case WorkerPayrollAdjustmentType.deduction:
+        return isUrdu ? 'کٹوتی' : 'Deduction';
+      case WorkerPayrollAdjustmentType.fixedWork:
+        return isUrdu ? 'مکمل کام کی اجرت' : 'Completed work';
+    }
+  }
+
+  Future<void> _showAdjustmentDialog(
+    bool isUrdu, {
+    WorkerPayrollAdjustment? adjustmentToEdit,
+  }) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => WorkerPayrollAdjustmentDialog(
+        isUrdu: isUrdu,
+        adjustment: adjustmentToEdit,
+        onSave: (type, amount, note) async {
+          final service =
+              Provider.of<WorkerPayrollService>(context, listen: false);
+          final databaseService =
+              Provider.of<DatabaseService>(context, listen: false);
+          if (adjustmentToEdit == null) {
+            await service.addPayrollAdjustment(
+              workerId: widget.worker.id,
+              type: type,
+              amount: amount,
+              note: note,
+              databaseService: databaseService,
+              date: _selectedDate,
+            );
+          } else {
+            await service.editPayrollAdjustment(
+              adjustment: adjustmentToEdit,
+              type: type,
+              amount: amount,
+              note: note,
+              databaseService: databaseService,
+            );
+          }
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      AppToast.success(
+        context,
+        adjustmentToEdit == null
+            ? (isUrdu ? 'اجرت کا اندراج محفوظ ہو گیا' : 'Payroll entry saved')
+            : (isUrdu ? 'اندراج اپڈیٹ ہو گیا' : 'Payroll entry updated'),
+      );
+    }
+  }
+
+  Future<void> _openPayrollAdjustmentScreen() async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddTransactionScreen(
+          account: widget.worker,
+          mode: AddTransactionMode.workerPayrollAdjustment,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteAdjustment(
+    WorkerPayrollService service,
+    WorkerPayrollAdjustment adjustment,
+    bool isUrdu,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: UrduAwareText(
+          isUrdu ? 'اجرت کا اندراج حذف کریں؟' : 'Delete payroll entry?',
+        ),
+        actions: [
+          AppButton(
+            text: isUrdu ? 'منسوخ' : 'Cancel',
+            variant: AppButtonVariant.ghost,
+            size: AppButtonSize.small,
+            onPressed: () => Navigator.pop(dialogContext),
+          ),
+          AppButton(
+            text: isUrdu ? 'حذف کریں' : 'Delete',
+            variant: AppButtonVariant.primary,
+            size: AppButtonSize.small,
+            color: AppTheme.expenseColor,
+            onPressed: () async {
+              try {
+                await service.deletePayrollAdjustment(
+                  adjustment: adjustment,
+                  databaseService:
+                      Provider.of<DatabaseService>(context, listen: false),
+                );
+              } catch (error) {
+                if (!mounted) return;
+                AppToast.error(
+                  context,
+                  isUrdu
+                      ? 'اندراج حذف نہیں ہو سکا'
+                      : 'Could not delete payroll entry',
+                  subtitle: error.toString(),
+                );
+                return;
+              }
+              if (!dialogContext.mounted || !mounted) return;
+              Navigator.pop(dialogContext);
+              AppToast.success(
+                context,
+                isUrdu ? 'اندراج حذف ہو گیا' : 'Payroll entry deleted',
+              );
+            },
+          ),
         ],
       ),
     );
@@ -740,94 +1273,28 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
         isUrdu: isUrdu,
         currentRate: currentRate,
         initialDate: _selectedDate,
-        onSave: (type, amount, effectiveFrom) => service.setWageRate(
+        onSave: (
+          type,
+          amount,
+          effectiveFrom,
+          overtimeMultiplier,
+          pieceUnit,
+        ) =>
+            service.setWageRate(
           workerId: widget.worker.id,
           type: type,
           amount: amount,
           effectiveFrom: effectiveFrom,
+          overtimeMultiplier: overtimeMultiplier,
+          pieceUnit: pieceUnit,
           databaseService: Provider.of<DatabaseService>(context, listen: false),
+          contractService: Provider.of<ContractService>(context, listen: false),
         ),
       ),
     );
     if (saved == true && mounted) {
       AppToast.success(
           context, isUrdu ? 'اجرت کی شرح محفوظ ہو گئی' : 'Wage rate saved');
-    }
-  }
-
-  Future<void> _showPaymentDialog(
-    bool isUrdu, {
-    WorkerWagePayment? paymentToEdit,
-  }) async {
-    final contractService =
-        Provider.of<ContractService>(context, listen: false);
-    final eligibleContracts = contractService.contracts
-        .where(
-            (contract) => contract.isIncoming && contract.status != 'completed')
-        .toList();
-    if (paymentToEdit == null) {
-      await Navigator.push<bool>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => AddTransactionScreen(
-            account: widget.worker,
-            fixedTransactionType: 'expense',
-            mode: AddTransactionMode.workerWagePayment,
-            initialDescription:
-                isUrdu ? 'مزدوری کی ادائیگی' : 'Worker wage payment',
-            initialContractId: eligibleContracts.length == 1
-                ? eligibleContracts.single.id
-                : null,
-          ),
-        ),
-      );
-      return;
-    }
-
-    final initialContractId = paymentToEdit == null
-        ? (eligibleContracts.length == 1 ? eligibleContracts.single.id : null)
-        : contractService.contractIdForPayrollPayment(paymentToEdit.id);
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => WorkerWagePaymentDialog(
-        isUrdu: isUrdu,
-        paymentToEdit: paymentToEdit,
-        contracts: eligibleContracts,
-        initialContractId: initialContractId,
-        onSave: (amount, note, contractId) async {
-          final service =
-              Provider.of<WorkerPayrollService>(context, listen: false);
-          final databaseService =
-              Provider.of<DatabaseService>(context, listen: false);
-          if (paymentToEdit == null) {
-            await service.addWagePayment(
-              workerId: widget.worker.id,
-              amount: amount,
-              note: note,
-              contractId: contractId,
-              contractService: contractService,
-              databaseService: databaseService,
-            );
-          } else {
-            await service.editWagePayment(
-              payment: paymentToEdit,
-              amount: amount,
-              note: note,
-              contractId: contractId,
-              contractService: contractService,
-              databaseService: databaseService,
-            );
-          }
-        },
-      ),
-    );
-    if (saved == true && mounted) {
-      AppToast.success(
-        context,
-        paymentToEdit == null
-            ? (isUrdu ? 'ادائیگی محفوظ ہو گئی' : 'Payment recorded')
-            : (isUrdu ? 'ادائیگی اپڈیٹ ہو گئی' : 'Payment updated'),
-      );
     }
   }
 
@@ -839,19 +1306,31 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: UrduAwareText(isUrdu ? 'ادائیگی حذف کریں؟' : 'Delete payment?'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: UrduAwareText(
+          payment.type == WorkerWagePaymentType.bonus
+              ? (isUrdu ? 'بونس کا اندراج حذف کریں؟' : 'Delete bonus entry?')
+              : (isUrdu ? 'ڈیلیٹ کریں؟' : 'Delete?'),
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: UrduAwareText(
+          payment.type == WorkerWagePaymentType.bonus
+              ? (isUrdu
+                  ? 'کیا آپ واقعی یہ بونس اندراج حذف کرنا چاہتے ہیں؟'
+                  : 'Are you sure you want to delete this bonus entry?')
+              : (isUrdu
+                  ? 'کیا آپ واقعی یہ ٹرانزیکشن ڈیلیٹ کرنا چاہتے ہیں؟'
+                  : 'Are you sure you want to delete this transaction?'),
+        ),
         actions: [
-          AppButton(
-            text: isUrdu ? 'نہیں' : 'Cancel',
-            variant: AppButtonVariant.ghost,
-            size: AppButtonSize.small,
+          TextButton(
             onPressed: () => Navigator.pop(dialogContext),
+            child: UrduAwareText(
+              isUrdu ? 'منسوخ' : 'Cancel',
+              style: const TextStyle(color: AppTheme.textSecondary),
+            ),
           ),
-          AppButton(
-            text: isUrdu ? 'حذف کریں' : 'Delete',
-            variant: AppButtonVariant.primary,
-            size: AppButtonSize.small,
-            color: AppTheme.expenseColor,
+          ElevatedButton(
             onPressed: () async {
               try {
                 await service.deleteWagePayment(
@@ -877,6 +1356,13 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
               AppToast.success(
                   context, isUrdu ? 'ادائیگی حذف ہو گئی' : 'Payment deleted');
             },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.expenseColor,
+            ),
+            child: UrduAwareText(
+              isUrdu ? 'ڈیلیٹ' : 'Delete',
+              style: const TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -899,7 +1385,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
 
   void _selectDate(DateTime date) {
     _selectedDate = DateTime(date.year, date.month, date.day);
-    _pendingStatus = null;
+    _loadAttendanceInputs();
   }
 
   bool _sameDay(DateTime first, DateTime second) =>
@@ -927,11 +1413,29 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
   }
 
   String _rateLabel(WorkerWageType? type, bool isUrdu) {
-    if (type == WorkerWageType.monthly) {
-      return isUrdu ? 'ماہانہ' : 'monthly';
+    switch (type) {
+      case WorkerWageType.daily:
+        return isUrdu ? 'روزانہ' : 'day';
+      case WorkerWageType.monthly:
+        return isUrdu ? 'ماہانہ' : 'month';
+      case WorkerWageType.hourly:
+        return isUrdu ? 'گھنٹہ وار' : 'hour';
+      case WorkerWageType.pieceRate:
+        return isUrdu ? 'فی یونٹ' : 'unit';
+      case WorkerWageType.fixedWork:
+        return isUrdu ? 'فی کام' : 'job';
+      case null:
+        return isUrdu ? 'مقرر نہیں' : 'not set';
     }
-    return isUrdu ? 'روزانہ' : 'daily';
   }
+
+  double _adjustmentTotal(
+    Iterable<WorkerPayrollAdjustment> adjustments,
+    WorkerPayrollAdjustmentType type,
+  ) =>
+      adjustments
+          .where((entry) => entry.type == type)
+          .fold(0.0, (total, entry) => total + entry.amount);
 
   String _periodLabel(WorkerPayrollPeriod period, bool isUrdu) {
     switch (period) {
@@ -954,6 +1458,7 @@ class WorkerWagePaymentDialog extends StatefulWidget {
     double amount,
     String note,
     String? contractId,
+    WorkerWagePaymentType type,
   ) onSave;
 
   const WorkerWagePaymentDialog({
@@ -973,6 +1478,7 @@ class WorkerWagePaymentDialog extends StatefulWidget {
 class _WorkerWagePaymentDialogState extends State<WorkerWagePaymentDialog> {
   late final TextEditingController _amountController;
   late final TextEditingController _noteController;
+  late WorkerWagePaymentType _type;
   String? _contractId;
   bool _isSaving = false;
 
@@ -984,6 +1490,7 @@ class _WorkerWagePaymentDialogState extends State<WorkerWagePaymentDialog> {
     _noteController =
         TextEditingController(text: widget.paymentToEdit?.note ?? '');
     _contractId = widget.initialContractId;
+    _type = widget.paymentToEdit?.type ?? WorkerWagePaymentType.wage;
   }
 
   @override
@@ -1015,7 +1522,7 @@ class _WorkerWagePaymentDialogState extends State<WorkerWagePaymentDialog> {
 
     setState(() => _isSaving = true);
     try {
-      await widget.onSave(amount, _noteController.text, _contractId);
+      await widget.onSave(amount, _noteController.text, _contractId, _type);
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (error) {
@@ -1047,6 +1554,25 @@ class _WorkerWagePaymentDialogState extends State<WorkerWagePaymentDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _paymentTypeChoice(
+                      isUrdu ? 'اجرت' : 'Wage',
+                      WorkerWagePaymentType.wage,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _paymentTypeChoice(
+                      isUrdu ? 'ایڈوانس' : 'Advance',
+                      WorkerWagePaymentType.advance,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+              const SizedBox(height: 12),
               if (widget.contracts.isNotEmpty) ...[
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -1208,6 +1734,215 @@ class _WorkerWagePaymentDialogState extends State<WorkerWagePaymentDialog> {
       actions: const [],
     );
   }
+
+  Widget _paymentTypeChoice(String label, WorkerWagePaymentType type) {
+    final selected = _type == type;
+    return AppButton(
+      text: label,
+      size: AppButtonSize.small,
+      variant: selected ? AppButtonVariant.primary : AppButtonVariant.outlined,
+      color: selected ? AppTheme.slateColor : AppTheme.textSecondary,
+      isFullWidth: true,
+      onPressed: _isSaving ? null : () => setState(() => _type = type),
+    );
+  }
+}
+
+class WorkerPayrollAdjustmentDialog extends StatefulWidget {
+  final bool isUrdu;
+  final WorkerPayrollAdjustment? adjustment;
+  final Future<void> Function(
+    WorkerPayrollAdjustmentType type,
+    double amount,
+    String note,
+  ) onSave;
+
+  const WorkerPayrollAdjustmentDialog({
+    super.key,
+    required this.isUrdu,
+    required this.adjustment,
+    required this.onSave,
+  });
+
+  @override
+  State<WorkerPayrollAdjustmentDialog> createState() =>
+      _WorkerPayrollAdjustmentDialogState();
+}
+
+class _WorkerPayrollAdjustmentDialogState
+    extends State<WorkerPayrollAdjustmentDialog> {
+  late final TextEditingController _amountController;
+  late final TextEditingController _noteController;
+  late WorkerPayrollAdjustmentType _type;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController =
+        TextEditingController(text: widget.adjustment?.amount.toString() ?? '');
+    _noteController =
+        TextEditingController(text: widget.adjustment?.note ?? '');
+    _type = widget.adjustment?.type == WorkerPayrollAdjustmentType.bonus
+        ? WorkerPayrollAdjustmentType.deduction
+        : widget.adjustment?.type ?? WorkerPayrollAdjustmentType.deduction;
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final amount = Formatters.tryParseAmount(
+          _amountController.text,
+          allowDecimals: true,
+        ) ??
+        double.tryParse(_amountController.text) ??
+        0;
+    if (!amount.isFinite || amount <= 0) {
+      AppToast.warning(
+        context,
+        widget.isUrdu ? 'درست رقم درج کریں' : 'Enter a valid amount',
+      );
+      return;
+    }
+    if (_noteController.text.trim().isEmpty) {
+      AppToast.warning(
+        context,
+        widget.isUrdu ? 'وجہ یا تفصیل درج کریں' : 'Enter a reason or details',
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      await widget.onSave(
+        _type,
+        amount,
+        _noteController.text.trim(),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      AppToast.error(
+        context,
+        widget.isUrdu
+            ? 'اجرت کا اندراج محفوظ نہیں ہو سکا'
+            : 'Could not save payroll entry',
+        subtitle: error.toString(),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isUrdu = widget.isUrdu;
+    return AlertDialog(
+      title: UrduAwareText(
+        widget.adjustment == null
+            ? (isUrdu ? 'اجرت کا اندراج شامل کریں' : 'Add payroll entry')
+            : (isUrdu ? 'اجرت کے اندراج میں ترمیم' : 'Edit payroll entry'),
+      ),
+      content: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * 0.8,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<WorkerPayrollAdjustmentType>(
+                initialValue: _type,
+                decoration: InputDecoration(
+                  labelText: isUrdu ? 'اندراج کی قسم' : 'Entry type',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                items: WorkerPayrollAdjustmentType.values
+                    .where((type) => type != WorkerPayrollAdjustmentType.bonus)
+                    .map(
+                      (type) => DropdownMenuItem(
+                        value: type,
+                        child: UrduAwareText(
+                          _adjustmentTypeLabel(type, isUrdu),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: _isSaving
+                    ? null
+                    : (type) {
+                        if (type != null) setState(() => _type = type);
+                      },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _amountController,
+                enabled: !_isSaving,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: isUrdu ? 'رقم' : 'Amount',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _noteController,
+                enabled: !_isSaving,
+                maxLines: 2,
+                decoration: InputDecoration(
+                  labelText: isUrdu ? 'وجہ / تفصیل' : 'Reason / details',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        AppButton(
+          text: isUrdu ? 'منسوخ' : 'Cancel',
+          variant: AppButtonVariant.outlined,
+          size: AppButtonSize.small,
+          onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+        ),
+        AppButton(
+          text: isUrdu ? 'محفوظ کریں' : 'Save entry',
+          variant: AppButtonVariant.primary,
+          size: AppButtonSize.small,
+          color: AppTheme.slateColor,
+          isLoading: _isSaving,
+          onPressed: _isSaving ? null : _submit,
+        ),
+      ],
+    );
+  }
+
+  String _adjustmentTypeLabel(
+    WorkerPayrollAdjustmentType type,
+    bool isUrdu,
+  ) {
+    switch (type) {
+      case WorkerPayrollAdjustmentType.bonus:
+        return isUrdu ? 'بونس' : 'Bonus';
+      case WorkerPayrollAdjustmentType.deduction:
+        return isUrdu ? 'کٹوتی' : 'Deduction';
+      case WorkerPayrollAdjustmentType.fixedWork:
+        return isUrdu ? 'مکمل کام کی اجرت' : 'Completed work';
+    }
+  }
 }
 
 class _WorkerWageRateDialog extends StatefulWidget {
@@ -1218,6 +1953,8 @@ class _WorkerWageRateDialog extends StatefulWidget {
     WorkerWageType type,
     double amount,
     DateTime effectiveFrom,
+    double overtimeMultiplier,
+    String pieceUnit,
   ) onSave;
 
   const _WorkerWageRateDialog({
@@ -1233,6 +1970,8 @@ class _WorkerWageRateDialog extends StatefulWidget {
 
 class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
   late final TextEditingController _amountController;
+  late final TextEditingController _overtimeMultiplierController;
+  late final TextEditingController _pieceUnitController;
   late WorkerWageType _type;
   late DateTime _effectiveDate;
   bool _isSaving = false;
@@ -1242,6 +1981,10 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
     super.initState();
     _amountController = TextEditingController(
         text: widget.currentRate?.amount.toString() ?? '');
+    _overtimeMultiplierController = TextEditingController(
+        text: widget.currentRate?.overtimeMultiplier.toString() ?? '1.5');
+    _pieceUnitController =
+        TextEditingController(text: widget.currentRate?.pieceUnit ?? 'piece');
     _type = widget.currentRate?.type ?? WorkerWageType.daily;
     _effectiveDate = widget.initialDate;
   }
@@ -1249,6 +1992,8 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
   @override
   void dispose() {
     _amountController.dispose();
+    _overtimeMultiplierController.dispose();
+    _pieceUnitController.dispose();
     super.dispose();
   }
 
@@ -1264,6 +2009,21 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
     }
   }
 
+  String _wageTypeLabel(WorkerWageType type, bool isUrdu) {
+    switch (type) {
+      case WorkerWageType.daily:
+        return isUrdu ? 'روزانہ (حاضری)' : 'Daily attendance';
+      case WorkerWageType.monthly:
+        return isUrdu ? 'ماہانہ (حاضری)' : 'Monthly attendance';
+      case WorkerWageType.hourly:
+        return isUrdu ? 'گھنٹہ وار' : 'Hourly';
+      case WorkerWageType.pieceRate:
+        return isUrdu ? 'فی مقدار / یونٹ' : 'Per unit produced';
+      case WorkerWageType.fixedWork:
+        return isUrdu ? 'فی مکمل کام' : 'Per completed job';
+    }
+  }
+
   Future<void> _submit() async {
     final amount = Formatters.tryParseAmount(_amountController.text,
             allowDecimals: true) ??
@@ -1276,10 +2036,39 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
       );
       return;
     }
+    final overtimeMultiplier = double.tryParse(
+          _overtimeMultiplierController.text.trim(),
+        ) ??
+        0;
+    if (_type == WorkerWageType.hourly &&
+        (!overtimeMultiplier.isFinite || overtimeMultiplier <= 0)) {
+      AppToast.warning(
+        context,
+        widget.isUrdu
+            ? 'اوورٹائم کا ضرب صفر سے زیادہ رکھیں'
+            : 'Overtime multiplier must be greater than zero',
+      );
+      return;
+    }
+    if ((_type == WorkerWageType.pieceRate ||
+            _type == WorkerWageType.fixedWork) &&
+        _pieceUnitController.text.trim().isEmpty) {
+      AppToast.warning(
+        context,
+        widget.isUrdu ? 'کام کی اکائی لکھیں' : 'Enter a work unit',
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
     try {
-      await widget.onSave(_type, amount, _effectiveDate);
+      await widget.onSave(
+        _type,
+        amount,
+        _effectiveDate,
+        _type == WorkerWageType.hourly ? overtimeMultiplier : 1.5,
+        _pieceUnitController.text.trim(),
+      );
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (error) {
@@ -1291,6 +2080,21 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
       );
     } finally {
       if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  IconData _wageTypeIcon(WorkerWageType type) {
+    switch (type) {
+      case WorkerWageType.daily:
+        return PhosphorIcons.calendarCheck();
+      case WorkerWageType.monthly:
+        return PhosphorIcons.calendar();
+      case WorkerWageType.hourly:
+        return PhosphorIcons.clock();
+      case WorkerWageType.pieceRate:
+        return PhosphorIcons.package();
+      case WorkerWageType.fixedWork:
+        return PhosphorIcons.checkSquareOffset();
     }
   }
 
@@ -1317,78 +2121,97 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
                   children: [
                     Padding(
                       padding: const EdgeInsets.all(10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: InkWell(
-                              onTap: _isSaving
-                                  ? null
-                                  : () => setState(
-                                        () => _type = WorkerWageType.daily,
+                      child: DropdownButtonFormField<WorkerWageType>(
+                        initialValue: _type,
+                        dropdownColor: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        elevation: 6,
+                        icon: Icon(
+                          PhosphorIcons.caretDown(),
+                          color: AppTheme.themeColor,
+                          size: 18,
+                        ),
+                        style: TextStyle(
+                          color: AppTheme.darkColor,
+                          fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                          fontSize: 14,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: isUrdu ? 'اجرت کا طریقہ' : 'Wage basis',
+                          labelStyle: TextStyle(
+                            fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                            color: Colors.grey.shade600,
+                            fontSize: 13,
+                            fontWeight:
+                                isUrdu ? FontWeight.bold : FontWeight.normal,
+                          ),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 12),
+                          fillColor: Colors.white,
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12.0),
+                            borderSide: BorderSide(color: Colors.grey[300]!),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12.0),
+                            borderSide: BorderSide(color: Colors.grey[300]!),
+                          ),
+                          focusedBorder: const OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.all(Radius.circular(12.0)),
+                            borderSide: BorderSide(
+                                color: AppTheme.themeColor, width: 1.5),
+                          ),
+                        ),
+                        items: WorkerWageType.values
+                            .map(
+                              (type) => DropdownMenuItem(
+                                value: type,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      _wageTypeIcon(type),
+                                      size: 18,
+                                      color: AppTheme.themeColor,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    UrduAwareText(
+                                      _wageTypeLabel(type, isUrdu),
+                                      style: TextStyle(
+                                        fontFamily:
+                                            isUrdu ? 'NooriNastaleeq' : '',
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppTheme.darkColor,
                                       ),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: _type == WorkerWageType.daily
-                                      ? AppTheme.slateColor
-                                      : const Color(0xFFF1F5F9),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: UrduAwareText(
-                                  isUrdu ? 'روزانہ' : 'Daily',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: _type == WorkerWageType.daily
-                                        ? FontWeight.w900
-                                        : FontWeight.w600,
-                                    color: _type == WorkerWageType.daily
-                                        ? Colors.white
-                                        : AppTheme.darkColor,
-                                    fontFamily: isUrdu ? 'NooriNastaleeq' : '',
-                                  ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: InkWell(
-                              onTap: _isSaving
-                                  ? null
-                                  : () => setState(
-                                        () => _type = WorkerWageType.monthly,
-                                      ),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: _type == WorkerWageType.monthly
-                                      ? AppTheme.slateColor
-                                      : const Color(0xFFF1F5F9),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: UrduAwareText(
-                                  isUrdu ? 'ماہانہ' : 'Monthly',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: _type == WorkerWageType.monthly
-                                        ? FontWeight.w900
-                                        : FontWeight.w600,
-                                    color: _type == WorkerWageType.monthly
-                                        ? Colors.white
-                                        : AppTheme.darkColor,
-                                    fontFamily: isUrdu ? 'NooriNastaleeq' : '',
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                            )
+                            .toList(),
+                        onChanged: _isSaving
+                            ? null
+                            : (type) {
+                                if (type != null) {
+                                  setState(() {
+                                    if (widget.currentRate == null) {
+                                      if (type == WorkerWageType.fixedWork &&
+                                          _pieceUnitController.text ==
+                                              'piece') {
+                                        _pieceUnitController.text = 'job';
+                                      } else if (type ==
+                                              WorkerWageType.pieceRate &&
+                                          _pieceUnitController.text == 'job') {
+                                        _pieceUnitController.text = 'piece';
+                                      }
+                                    }
+                                    _type = type;
+                                  });
+                                }
+                              },
                       ),
                     ),
                     const Divider(height: 1, color: Color(0xFFE2E8F0)),
@@ -1413,6 +2236,43 @@ class _WorkerWageRateDialogState extends State<_WorkerWageRateDialog> {
                         ),
                       ),
                     ),
+                    if (_type == WorkerWageType.hourly) ...[
+                      const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 2),
+                        child: TextField(
+                          controller: _overtimeMultiplierController,
+                          enabled: !_isSaving,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                            labelText: isUrdu
+                                ? 'اوورٹائم ضرب (مثلاً 1.5)'
+                                : 'Overtime multiplier (e.g. 1.5)',
+                            border: InputBorder.none,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (_type == WorkerWageType.pieceRate ||
+                        _type == WorkerWageType.fixedWork) ...[
+                      const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 2),
+                        child: TextField(
+                          controller: _pieceUnitController,
+                          enabled: !_isSaving,
+                          decoration: InputDecoration(
+                            labelText: isUrdu
+                                ? 'کام کی اکائی'
+                                : 'Work unit (e.g. item, kg)',
+                            border: InputBorder.none,
+                          ),
+                        ),
+                      ),
+                    ],
                     const Divider(height: 1, color: Color(0xFFE2E8F0)),
                     Material(
                       color: Colors.transparent,

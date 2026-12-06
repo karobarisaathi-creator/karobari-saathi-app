@@ -21,8 +21,10 @@ void main() {
           contentType: 'image/jpeg',
           sizeBytes: 1200,
           uploadedAt: uploadedAt,
+          localPath: 'local/contracts/contract-1/stamp.jpg',
         ),
       ],
+      professionId: 'profession-1',
       createdAt: uploadedAt,
       updatedAt: uploadedAt,
     );
@@ -32,6 +34,11 @@ void main() {
     expect(restored.documents.single.ownerId, 'user-1');
     expect(restored.documents.single.storagePath, contains('contract-1'));
     expect(restored.documents.single.uploadedAt, uploadedAt);
+    expect(
+      restored.documents.single.localPath,
+      'local/contracts/contract-1/stamp.jpg',
+    );
+    expect(restored.professionId, 'profession-1');
   });
 
   test('contracts without a documents field remain compatible', () {

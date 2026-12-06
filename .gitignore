@@ -86,3 +86,5 @@ windows/flutter/ephemeral/
 
 # Web-specific ignores
 web/flutter_service_worker.js
+# Widget Preview related
+.widget_preview/

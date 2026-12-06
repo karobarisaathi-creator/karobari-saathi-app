@@ -42,13 +42,17 @@ class ProfessionAdapter extends TypeAdapter<Profession> {
       rentPerAcre: fields[22] == null ? 0.0 : fields[22] as double,
       productionMun: fields[23] == null ? 0.0 : fields[23] as double,
       notes: fields[24] as String?,
+      imagePaths: fields[25] == null ? [] : (fields[25] as List).cast<String>(),
+      milestones: fields[26] == null ? [] : (fields[26] as List).cast<String>(),
+      startDate: fields[27] as DateTime?,
+      endDate: fields[28] as DateTime?,
     );
   }
 
   @override
   void write(BinaryWriter writer, Profession obj) {
     writer
-      ..writeByte(25)
+      ..writeByte(29)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -98,7 +102,15 @@ class ProfessionAdapter extends TypeAdapter<Profession> {
       ..writeByte(23)
       ..write(obj.productionMun)
       ..writeByte(24)
-      ..write(obj.notes);
+      ..write(obj.notes)
+      ..writeByte(25)
+      ..write(obj.imagePaths)
+      ..writeByte(26)
+      ..write(obj.milestones)
+      ..writeByte(27)
+      ..write(obj.startDate)
+      ..writeByte(28)
+      ..write(obj.endDate);
   }
 
   @override

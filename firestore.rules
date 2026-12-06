@@ -48,6 +48,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /pin_recovery_challenges/{userId} {
+      allow read, write: if false;
+    }
+
+    match /play_subscription_tokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
     // ═══ BACKUPS ═══
     match /backups/{userId} {
       allow read, write: if isActiveOwner(userId);
@@ -136,9 +144,18 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId)
-        && !request.resource.data.keys().hasAny(['isDeactivated']);
+        && !request.resource.data.keys().hasAny([
+          'isDeactivated', 'isPremium', 'subscription',
+          'pinRecoveryEmail', 'pinRecoveryEmailVerifiedAt'
+        ]);
       allow update: if isOwner(userId)
         && isActiveUser(userId)
+        && !request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasAny(['isPremium', 'subscription'])
+        && !request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasAny(['pinRecoveryEmail', 'pinRecoveryEmailVerifiedAt'])
         && (
           !request.resource.data.diff(resource.data)
             .affectedKeys().hasAny(['isDeactivated'])
@@ -159,6 +176,9 @@ service cloud.firestore {
         allow read, write: if isActiveOwner(userId);
       }
       match /transactions/{transactionId} {
+        allow read, write: if isActiveOwner(userId);
+      }
+      match /contracts/{contractId} {
         allow read, write: if isActiveOwner(userId);
       }
       match /stock_items/{itemId} {

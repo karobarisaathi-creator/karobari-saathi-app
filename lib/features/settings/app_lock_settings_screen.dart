@@ -6,6 +6,7 @@ import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/security_service.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
 import 'package:account_app/features/settings/app_lock_screen.dart';
 
@@ -211,37 +212,28 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F7FC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFF4F7FC),
-        foregroundColor: const Color(0xFF14263D),
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(isUrdu ? Icons.arrow_forward : Icons.arrow_back),
-          onPressed: () => Navigator.maybePop(context),
-        ),
-        title: UrduAwareText(
-          isUrdu ? 'سیکیورٹی' : 'Security',
-          style: TextStyle(fontWeight: FontWeight.w700, fontFamily: fontFamily),
-        ),
+      backgroundColor: AppTheme.backgroundColor,
+      appBar: ScreenAppBar(
+        title: isUrdu ? 'سیکیورٹی' : 'Security',
+        isUrdu: isUrdu,
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              padding: const EdgeInsets.all(8),
               children: [
                 Container(
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                      colors: [Color(0xFF142B49), Color(0xFF1D6ED6)],
+                      colors: [AppTheme.slateColor, AppTheme.verifiedGold],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
-                    borderRadius: BorderRadius.circular(28),
+                    borderRadius: BorderRadius.circular(20),
                     boxShadow: [
                       BoxShadow(
-                        color: AppTheme.themeColor.withValues(alpha: 0.22),
+                        color: AppTheme.verifiedGold.withValues(alpha: 0.22),
                         blurRadius: 24,
                         offset: const Offset(0, 12),
                       ),
@@ -255,7 +247,7 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
                         height: 54,
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(18),
+                          borderRadius: BorderRadius.circular(16),
                         ),
                         child: Icon(
                           _isEnabled
@@ -291,7 +283,7 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 8),
                 _SettingsCard(
                   icon: PhosphorIcons.lockKey(),
                   title: isUrdu ? 'ایپ لاک' : 'App Lock',
@@ -315,7 +307,7 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
                           onChanged: (value) => _toggleAppLock(value, isUrdu),
                         ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 8),
                 _SettingsCard(
                   icon: PhosphorIcons.key(),
                   title: isUrdu ? 'پن کوڈ تبدیل کریں' : 'Change PIN',
@@ -334,7 +326,7 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
                       _isEnabled && !_isBusy ? () => _changePin(isUrdu) : null,
                 ),
                 if (_isEnabled) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 8),
                   _SettingsCard(
                     icon: Icons.fingerprint_rounded,
                     title: isUrdu ? 'فنگر پرنٹ لاک' : 'Biometric unlock',
@@ -407,10 +399,10 @@ class _SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.white,
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(20),
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Row(

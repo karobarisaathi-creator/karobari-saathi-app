@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/transaction_model.dart';
 import 'package:account_app/core/models/stock_item_model.dart';
+import 'package:account_app/core/models/contract_model.dart';
 import 'package:account_app/core/services/stock_service.dart';
 import 'package:account_app/core/utils/formatters.dart';
 import 'package:account_app/core/utils/account_balance_utils.dart';
@@ -892,6 +893,222 @@ class PdfService with ChangeNotifier {
 
     await Printing.layoutPdf(onLayout: (format) => pdf.save());
   }
+
+  Future<void> shareContractStatement({
+    required ContractModel contract,
+    required List<Transaction> expenses,
+    required bool isUrdu,
+  }) async {
+    await _loadFonts();
+    final pdf = pw.Document();
+    final items = contract.items;
+    final payments = contract.payments.toList()
+      ..sort((first, second) => first.date.compareTo(second.date));
+    final laborPayments = contract.laborPayments.toList()
+      ..sort((first, second) => first.date.compareTo(second.date));
+    final sortedExpenses = expenses.toList()
+      ..sort((first, second) => first.date.compareTo(second.date));
+    final actualCosts = contract.totalLaborPaid +
+        sortedExpenses.fold<double>(
+          0,
+          (total, transaction) => total + transaction.amount,
+        );
+    final cashProfit = contract.netProfit -
+        sortedExpenses.fold<double>(
+          0,
+          (total, transaction) => total + transaction.amount,
+        );
+    final estimatedProfit = contract.totalAmount - actualCosts;
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        textDirection: isUrdu ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+        theme: pw.ThemeData.withFont(
+          base: isUrdu ? _urduFont! : _englishFont!,
+          bold: isUrdu ? _urduFontBold! : _englishFont!,
+        ),
+        build: (_) => [
+          _buildHeader(
+            isUrdu ? 'ٹھیکہ معاہدہ اور حساب' : 'Contract Agreement & Statement',
+            isUrdu,
+          ),
+          pw.SizedBox(height: 12),
+          _buildText(
+            '${isUrdu ? 'عنوان' : 'Title'}: ${contract.title}',
+            isUrdu,
+            true,
+            12,
+          ),
+          _buildText(
+            '${isUrdu ? 'پارٹی' : 'Party'}: ${contract.partyName}',
+            isUrdu,
+            false,
+            10,
+          ),
+          _buildText(
+            '${isUrdu ? 'قسم' : 'Direction'}: ${contract.isIncoming ? (isUrdu ? 'ٹھیکہ لیا' : 'Incoming') : (isUrdu ? 'ٹھیکہ دیا' : 'Outgoing')}',
+            isUrdu,
+            false,
+            10,
+          ),
+          _buildText(
+            '${isUrdu ? 'تاریخ' : 'Start date'}: ${DateFormat('dd/MM/yyyy').format(contract.startDate)}'
+            '${contract.dueDate == null ? '' : ' | ${isUrdu ? 'آخری تاریخ' : 'Due date'}: ${DateFormat('dd/MM/yyyy').format(contract.dueDate!)}'}',
+            isUrdu,
+            false,
+            10,
+          ),
+          if (contract.description.trim().isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            _buildText(contract.description, isUrdu, false, 10),
+          ],
+          if (contract.terms.trim().isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            _buildText(
+              '${isUrdu ? 'شرائط' : 'Terms'}: ${contract.terms}',
+              isUrdu,
+              false,
+              10,
+            ),
+          ],
+          if (items.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            _buildText(isUrdu ? 'آئٹمز' : 'Items', isUrdu, true, 12),
+            _buildContractTable(
+              isUrdu: isUrdu,
+              headers: isUrdu
+                  ? ['نام', 'مقدار', 'ریٹ', 'رقم']
+                  : ['Item', 'Quantity', 'Rate', 'Amount'],
+              rows: items
+                  .map((item) => [
+                        '${item.name} (${item.unit})',
+                        item.quantity.toString(),
+                        Formatters.formatAmountWithCurrency(item.rate),
+                        Formatters.formatAmountWithCurrency(item.amount),
+                      ])
+                  .toList(),
+            ),
+          ],
+          if (payments.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            _buildText(isUrdu ? 'اقساط' : 'Installments', isUrdu, true, 12),
+            _buildContractTable(
+              isUrdu: isUrdu,
+              headers: isUrdu
+                  ? ['تاریخ', 'تفصیل', 'رقم']
+                  : ['Date', 'Note', 'Amount'],
+              rows: payments
+                  .map((payment) => [
+                        DateFormat('dd/MM/yyyy').format(payment.date),
+                        payment.note,
+                        Formatters.formatAmountWithCurrency(payment.amount),
+                      ])
+                  .toList(),
+            ),
+          ],
+          if (laborPayments.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            _buildText(isUrdu ? 'مزدوری' : 'Labor payments', isUrdu, true, 12),
+            _buildContractTable(
+              isUrdu: isUrdu,
+              headers: isUrdu
+                  ? ['تاریخ', 'مزدور', 'نوٹ', 'رقم']
+                  : ['Date', 'Worker', 'Note', 'Amount'],
+              rows: laborPayments
+                  .map((payment) => [
+                        DateFormat('dd/MM/yyyy').format(payment.date),
+                        payment.workerName,
+                        payment.note,
+                        Formatters.formatAmountWithCurrency(payment.amount),
+                      ])
+                  .toList(),
+            ),
+          ],
+          if (sortedExpenses.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            _buildText(
+                isUrdu ? 'ٹھیکہ خرچ' : 'Contract expenses', isUrdu, true, 12),
+            _buildContractTable(
+              isUrdu: isUrdu,
+              headers: isUrdu
+                  ? ['تاریخ', 'تفصیل', 'زمرہ', 'رقم']
+                  : ['Date', 'Description', 'Category', 'Amount'],
+              rows: sortedExpenses
+                  .map((transaction) => [
+                        DateFormat('dd/MM/yyyy').format(transaction.date),
+                        transaction.description,
+                        transaction.category.startsWith('EXP:')
+                            ? transaction.category.substring(4)
+                            : transaction.category,
+                        Formatters.formatAmountWithCurrency(transaction.amount),
+                      ])
+                  .toList(),
+            ),
+          ],
+          pw.SizedBox(height: 14),
+          _buildContractTable(
+            isUrdu: isUrdu,
+            headers: isUrdu ? ['خلاصہ', 'رقم'] : ['Summary', 'Amount'],
+            rows: [
+              [
+                isUrdu ? 'طے شدہ رقم' : 'Contract amount',
+                Formatters.formatAmountWithCurrency(contract.totalAmount),
+              ],
+              [
+                isUrdu ? 'پیشگی' : 'Advance',
+                Formatters.formatAmountWithCurrency(contract.advanceAmount),
+              ],
+              [
+                isUrdu ? 'کل ادا شدہ' : 'Total paid',
+                Formatters.formatAmountWithCurrency(contract.totalPaid),
+              ],
+              [
+                isUrdu ? 'بقایا' : 'Remaining balance',
+                Formatters.formatAmountWithCurrency(contract.remainingBalance),
+              ],
+              [
+                isUrdu ? 'نقد منافع' : 'Cash-basis profit',
+                Formatters.formatAmountWithCurrency(cashProfit),
+              ],
+              [
+                isUrdu ? 'متوقع منافع' : 'Estimated profit',
+                Formatters.formatAmountWithCurrency(estimatedProfit),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+
+    await Printing.sharePdf(
+      bytes: await pdf.save(),
+      filename: 'contract-${contract.id}.pdf',
+    );
+  }
+
+  pw.Widget _buildContractTable({
+    required bool isUrdu,
+    required List<String> headers,
+    required List<List<String>> rows,
+  }) =>
+      pw.Table(
+        border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+        children: [
+          pw.TableRow(
+            decoration: const pw.BoxDecoration(color: PdfColors.grey300),
+            children: headers
+                .map((header) => _buildTableCell(header, isUrdu, true, 8))
+                .toList(),
+          ),
+          for (final row in rows)
+            pw.TableRow(
+              children: row
+                  .map((cell) => _buildTableCell(cell, isUrdu, false, 8))
+                  .toList(),
+            ),
+        ],
+      );
 
   // ═══════════════════════════════════════════════════════════
   // Helpers (موجودہ)

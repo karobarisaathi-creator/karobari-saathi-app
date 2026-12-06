@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/database_service.dart';
+import 'package:account_app/core/services/contract_service.dart';
+import 'package:account_app/core/services/worker_payroll_service.dart';
 import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/transaction_model.dart' as model;
 import 'package:account_app/core/utils/account_balance_utils.dart';
@@ -359,6 +361,7 @@ class _CombinedHeader extends StatelessWidget {
                         categoryColor: Colors.white,
                         customSize: 42,
                         borderRadius: 8,
+                        phoneVerticalSpacing: 6.0,
                         hasUpdate: hasUpdate,
                         onAvatarTap: (hasUpdate && remoteProfileMap != null)
                             ? () {
@@ -769,6 +772,26 @@ class _TransactionsTabState extends State<_TransactionsTab> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    if (widget.party.isWorkerAccount) {
+      try {
+        await Provider.of<WorkerPayrollService>(context, listen: false)
+            .removeBonusEntriesFromLedger(
+          workerId: widget.party.id,
+          databaseService: _dbService,
+          contractService: Provider.of<ContractService>(context, listen: false),
+        );
+      } catch (error) {
+        if (mounted) {
+          AppToast.error(
+            context,
+            widget.isUrdu
+                ? 'بونس کا پرانا کھاتہ صاف نہیں ہو سکا'
+                : 'Could not remove legacy bonus ledger entries',
+            subtitle: error.toString(),
+          );
+        }
+      }
+    }
     await _dbService.recalculateAccountBalance(widget.party.id);
     _refresh();
   }
@@ -850,6 +873,11 @@ class _TransactionsTabState extends State<_TransactionsTab> {
                     MaterialPageRoute(
                       builder: (_) => AddTransactionScreen(
                         account: widget.party,
+                        fixedTransactionType:
+                            widget.party.isWorkerAccount ? 'expense' : null,
+                        mode: widget.party.isWorkerAccount
+                            ? AddTransactionMode.workerWagePayment
+                            : AddTransactionMode.standard,
                       ),
                     ),
                   );
@@ -1269,6 +1297,10 @@ class _TransactionsTabState extends State<_TransactionsTab> {
   Widget _buildTransactionItem(model.Transaction t, double runningBalance) {
     final isHighlighted = _highlightId == t.id;
     final columns = AccountBalanceUtils.transactionColumns(t);
+    final contractName = t.contractName?.isNotEmpty == true
+        ? t.contractName
+        : Provider.of<ContractService>(context, listen: false)
+            .contractNameForId(t.contractId);
 
     return InkWell(
       onLongPress: widget.isReadOnly ? null : () => _showDeleteConfirm(t),
@@ -1350,11 +1382,11 @@ class _TransactionsTabState extends State<_TransactionsTab> {
                             ),
                           ),
                         ],
-                        if (t.contractName != null &&
-                            t.contractName!.isNotEmpty) ...[
+                        if (contractName != null &&
+                            contractName.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           UrduAwareText(
-                            t.contractName!,
+                            contractName,
                             style: TextStyle(
                               color: AppTheme.themeColor,
                               fontSize: 11,
@@ -1440,6 +1472,10 @@ class _TransactionsTabState extends State<_TransactionsTab> {
   void _showDeleteConfirm(model.Transaction t) {
     final parentContext = context;
     final dbService = Provider.of<DatabaseService>(context, listen: false);
+    final payrollService =
+        Provider.of<WorkerPayrollService>(context, listen: false);
+    final contractService =
+        Provider.of<ContractService>(context, listen: false);
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1471,13 +1507,61 @@ class _TransactionsTabState extends State<_TransactionsTab> {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(dialogContext);
-              await dbService.deleteTransaction(t.id);
-              _load();
-              if (parentContext.mounted) {
-                AppToast.success(
-                  parentContext,
-                  widget.isUrdu ? 'ڈیلیٹ ہو گیا' : 'Deleted',
+              try {
+                final payrollEntryDeleted =
+                    await payrollService.deletePayrollTransaction(
+                  transaction: t,
+                  contractService: contractService,
+                  databaseService: dbService,
                 );
+                if (!payrollEntryDeleted) {
+                  final contractPaymentId =
+                      contractService.clientPaymentIdForTransaction(
+                    t.contractId,
+                    t.id,
+                  );
+                  if (contractPaymentId != null && t.contractId != null) {
+                    await contractService.deleteClientPayment(
+                      contractId: t.contractId!,
+                      paymentId: contractPaymentId,
+                      databaseService: dbService,
+                    );
+                  } else if (t.referenceNumber?.startsWith(
+                        model.Transaction.contractSupplierCreditReferencePrefix,
+                      ) ==
+                      true) {
+                    final baseTransactionId = t.referenceNumber!.substring(
+                      model.Transaction.contractSupplierCreditReferencePrefix
+                          .length,
+                    );
+                    await dbService.deleteTransaction(baseTransactionId);
+                    await dbService.deleteTransaction(t.id);
+                  } else if (t.contractId != null &&
+                      t.id == 'contract_charge_${t.contractId}') {
+                    throw StateError(
+                      'Edit or delete the contract to change its billed amount.',
+                    );
+                  } else {
+                    await dbService.deleteTransaction(t.id);
+                  }
+                }
+                await _load();
+                if (parentContext.mounted) {
+                  AppToast.success(
+                    parentContext,
+                    widget.isUrdu ? 'ڈیلیٹ ہو گیا' : 'Deleted',
+                  );
+                }
+              } catch (error) {
+                if (parentContext.mounted) {
+                  AppToast.error(
+                    parentContext,
+                    widget.isUrdu
+                        ? 'ٹرانزیکشن ڈیلیٹ نہیں ہو سکی'
+                        : 'Could not delete transaction',
+                    subtitle: error.toString(),
+                  );
+                }
               }
             },
             style: ElevatedButton.styleFrom(

@@ -2,8 +2,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/services/language_service.dart';
@@ -32,10 +32,10 @@ class _AppLockScreenState extends State<AppLockScreen> {
   String _enteredPin = '';
   String? _newPinCache;
   bool _isVerifyingOldPin = false;
-  bool _isLoading = true;
   bool _isError = false;
   bool _isBiometricAvailable = false;
   bool _isAuthenticatingBiometrics = false;
+  bool _isRecoveringPin = false;
   String? _errorTextOverride;
 
   @override
@@ -46,11 +46,8 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   Future<void> _loadInitialState() async {
-    if (mounted) {
-      setState(() => _isLoading = false);
-    }
     if (!widget.isSettingUp && !_isVerifyingOldPin && !widget.isVerifyingOnly) {
-      _checkBiometrics();
+      await _checkBiometrics();
     }
   }
 
@@ -116,339 +113,466 @@ class _AppLockScreenState extends State<AppLockScreen> {
     }
   }
 
-  void _showForgotPinDialog(BuildContext context, bool isUrdu, String? fontFamily) {
+  Future<void> _showForgotPinDialog(
+    BuildContext context,
+    bool isUrdu,
+    String? fontFamily,
+  ) async {
+    if (widget.isVerifyingOnly || _isRecoveringPin) return;
     final emailController = TextEditingController();
-    showDialog(
+    final codeController = TextEditingController();
+    var codeSent = false;
+    var isBusy = false;
+    String? maskedEmail;
+    String? errorText;
+
+    await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: UrduAwareText(
-          isUrdu ? 'پن بھول گئے؟ (ای میل سے بحالی)' : 'Forgot PIN? (Recover via Email)',
-          style: TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold, fontSize: 16),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            UrduAwareText(
-              isUrdu
-                  ? 'اپنے اکاؤنٹ کی تصدیق کے لیے وہ ای میل درج کریں جو آپ نے اپنے کاروباری ساتھی پروفائل میں درج کی تھی۔'
-                  : 'Enter the email address linked to your Karobari Saathi profile to verify your account.',
-              style: TextStyle(fontFamily: fontFamily, fontSize: 13, color: Colors.grey[700]),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          backgroundColor: Colors.white,
+          title: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.slateColor.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                PhosphorIcons.envelopeSimple(),
+                color: AppTheme.verifiedGold,
+              ),
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: emailController,
-              keyboardType: TextInputType.emailAddress,
-              decoration: InputDecoration(
-                labelText: isUrdu ? 'ای میل ایڈریس' : 'Email Address',
-                hintText: 'example@email.com',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: UrduAwareText(
+                isUrdu ? 'PIN بحال کریں' : 'Recover PIN',
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  color: AppTheme.darkColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ]),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              UrduAwareText(
+                codeSent
+                    ? (isUrdu
+                        ? 'ہم نے $maskedEmail پر عارضی کوڈ بھیجا ہے۔ نیا PIN بنانے کے لیے کوڈ درج کریں۔'
+                        : 'A temporary code was sent to $maskedEmail. Enter it to create a new PIN.')
+                    : (isUrdu
+                        ? 'آپ کے محفوظ ای میل پر عارضی کوڈ بھیجا جائے گا۔ اگر پروفائل میں ای میل موجود نہیں تو یہاں درج کریں۔'
+                        : 'A temporary code will be sent to your saved email. If no email is on your profile, enter one here.'),
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontSize: 13,
+                  color: Colors.grey[700],
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (!codeSent)
+                TextField(
+                  controller: emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  decoration: InputDecoration(
+                    labelText: isUrdu
+                        ? 'ای میل (اگر پروفائل میں نہیں)'
+                        : 'Email (if not on profile)',
+                    hintText: 'example@email.com',
+                    filled: true,
+                    fillColor: Colors.grey.shade50,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: AppTheme.verifiedGold,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                TextField(
+                  controller: codeController,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  decoration: InputDecoration(
+                    labelText: isUrdu ? '6 ہندسوں کا کوڈ' : '6-digit code',
+                    counterText: '',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              if (errorText != null) ...[
+                const SizedBox(height: 10),
+                UrduAwareText(
+                  errorText!,
+                  style: const TextStyle(
+                    color: AppTheme.redColor,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed:
+                  isBusy ? null : () => Navigator.pop(dialogContext),
+              child: UrduAwareText(
+                isUrdu ? 'منسوخ' : 'Cancel',
+                style: TextStyle(fontFamily: fontFamily),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.verifiedGold,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: isBusy
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        isBusy = true;
+                        errorText = null;
+                      });
+                      try {
+                        if (!codeSent) {
+                          final result = await FirebaseFunctions.instance
+                              .httpsCallable('requestPinRecoveryCode')
+                              .call({
+                            'email': emailController.text.trim(),
+                          });
+                          if (!dialogContext.mounted) return;
+                          setDialogState(() {
+                            maskedEmail = result.data['maskedEmail'] as String?;
+                            codeSent = true;
+                          });
+                        } else {
+                          await FirebaseFunctions.instance
+                              .httpsCallable('verifyPinRecoveryCode')
+                              .call({
+                            'code': codeController.text.trim(),
+                          });
+                          if (!dialogContext.mounted || !mounted) return;
+                          Navigator.pop(dialogContext);
+                          setState(() {
+                            _isRecoveringPin = true;
+                            _newPinCache = null;
+                            _enteredPin = '';
+                            _isError = false;
+                            _errorTextOverride = null;
+                          });
+                          AppToast.success(
+                            context,
+                            isUrdu
+                                ? 'ای میل کی تصدیق ہو گئی، اب نیا PIN بنائیں۔'
+                                : 'Email verified. Create your new PIN.',
+                          );
+                        }
+                      } on FirebaseFunctionsException catch (error) {
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() {
+                          errorText = switch (error.code) {
+                            'resource-exhausted' => isUrdu
+                                ? 'زیادہ کوششیں ہو گئیں۔ کچھ دیر بعد دوبارہ کوشش کریں۔'
+                                : 'Too many attempts. Please wait and try again.',
+                            'failed-precondition' => isUrdu
+                                ? 'ای میل ریکوری سروس ابھی سیٹ اپ نہیں ہے۔'
+                                : 'Email recovery is not configured yet.',
+                            'invalid-argument' => isUrdu
+                                ? 'پروفائل میں درست ای میل درج کریں۔'
+                                : 'Add a valid email address to your profile.',
+                            'permission-denied' => isUrdu
+                                ? 'کوڈ غلط یا زائدالمیعاد ہے۔'
+                                : 'The code is incorrect or expired.',
+                            'unavailable' => isUrdu
+                                ? 'ای میل نہیں بھیجی جا سکی۔ کچھ دیر بعد دوبارہ کوشش کریں۔'
+                                : 'The email could not be sent. Please try again later.',
+                            _ => isUrdu
+                                ? 'ریکوری مکمل نہیں ہو سکی۔ انٹرنیٹ چیک کرکے دوبارہ کوشش کریں۔'
+                                : 'Recovery failed. Check your connection and try again.',
+                          };
+                        });
+                      } catch (error, stackTrace) {
+                        debugPrint(
+                          'PIN recovery failed: $error\n$stackTrace',
+                        );
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() {
+                          errorText = isUrdu
+                              ? 'ریکوری مکمل نہیں ہو سکی۔ دوبارہ کوشش کریں۔'
+                              : 'Recovery failed. Please try again.';
+                        });
+                      } finally {
+                        if (dialogContext.mounted) {
+                          setDialogState(() => isBusy = false);
+                        }
+                      }
+                    },
+              child: UrduAwareText(
+                isBusy
+                    ? (isUrdu ? 'انتظار کریں...' : 'Please wait...')
+                    : codeSent
+                        ? (isUrdu ? 'تصدیق کریں' : 'Verify code')
+                        : (isUrdu ? 'کوڈ بھیجیں' : 'Send code'),
+                style: TextStyle(fontFamily: fontFamily),
               ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel', style: TextStyle(fontFamily: fontFamily)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.verifiedGold,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: () async {
-              final enteredEmail = emailController.text.trim().toLowerCase();
-              if (enteredEmail.isEmpty) return;
-
-              final user = FirebaseAuth.instance.currentUser;
-              if (user == null) {
-                Navigator.pop(dialogContext);
-                AppToast.error(context, isUrdu ? 'صارف لاگ ان نہیں ہے' : 'User not logged in');
-                return;
-              }
-
-              String? profileEmail = user.email?.trim().toLowerCase();
-              try {
-                final userDoc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
-                final docEmail = userDoc.data()?['email']?.toString().trim().toLowerCase();
-                if (docEmail != null && docEmail.isNotEmpty) {
-                  profileEmail = docEmail;
-                }
-              } catch (_) {}
-
-              if (profileEmail != null && profileEmail == enteredEmail) {
-                final securityService = Provider.of<SecurityService>(context, listen: false);
-                await securityService.deleteSensitiveData('app_pin_hash');
-                await securityService.setAppLockEnabled(false);
-
-                if (!dialogContext.mounted) return;
-                Navigator.pop(dialogContext);
-
-                AppToast.success(
-                  context,
-                  isUrdu
-                      ? 'تصدیق کامیاب! پن ری سیٹ کر دیا گیا ہے، اب آپ سیٹنگز سے نیا پن لگا سکتے ہیں۔'
-                      : 'Verification successful! PIN has been reset. You can set a new PIN in settings.',
-                );
-
-                widget.onUnlock?.call();
-              } else {
-                if (!dialogContext.mounted) return;
-                AppToast.error(
-                  context,
-                  isUrdu
-                      ? 'درج کردہ ای میل آپ کے پروفائل ای میل سے میچ نہیں کرتی۔'
-                      : 'Entered email does not match your profile email.',
-                );
-              }
-            },
-            child: UrduAwareText(isUrdu ? 'تصدیق کریں' : 'Verify & Reset', style: TextStyle(fontFamily: fontFamily)),
-          ),
-        ],
       ),
     );
+    emailController.dispose();
+    codeController.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final languageService = Provider.of<LanguageService>(context);
     final isUrdu = languageService.isUrdu;
-    final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
+    final fontFamily = isUrdu ? 'NooriNastaleeq' : '';
 
     return Scaffold(
       body: Container(
+        width: double.infinity,
+        height: double.infinity,
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              AppTheme.slateColor, // Slate Top
-              AppTheme.darkColor,  // Dark Slate Center
-              Color(0xFF0F172A),   // Deep Slate Bottom
-            ],
+            colors: [AppTheme.slateColor, AppTheme.verifiedGold],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
           ),
         ),
         child: SafeArea(
-          child: _isLoading
-              ? const Center(
-                  child: CircularProgressIndicator(
-                    valueColor:
-                        AlwaysStoppedAnimation<Color>(AppTheme.verifiedGold),
+          child: Column(
+            children: [
+              if ((widget.isSettingUp ||
+                      widget.isChangingPin ||
+                      widget.isVerifyingOnly ||
+                      Navigator.canPop(context)) &&
+                  _newPinCache == null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back_rounded,
+                            color: Colors.white),
+                      ),
+                    ],
                   ),
                 )
-              : Column(
+              else
+                const SizedBox(height: 16),
+
+              // Top Logo & Header (Default layout)
+              Expanded(
+                flex: 1,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if ((widget.isSettingUp ||
-                            widget.isChangingPin ||
-                            widget.isVerifyingOnly) &&
-                        _newPinCache == null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.start,
-                          children: [
-                            IconButton(
-                              onPressed: () => Navigator.pop(context),
-                              icon: const Icon(Icons.close_rounded,
-                                  color: Colors.white70),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      const SizedBox(height: 24),
-
-                    // Header Icon & Title
-                    Expanded(
-                      flex: 2,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Container(
-                            width: 80,
-                            height: 80,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                colors: [
-                                  AppTheme.verifiedGold.withValues(alpha: 0.35),
-                                  AppTheme.verifiedGold.withValues(alpha: 0.1),
-                                ],
-                              ),
-                              border: Border.all(
-                                color: AppTheme.verifiedGold,
-                                width: 2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppTheme.verifiedGold
-                                      .withValues(alpha: 0.3),
-                                  blurRadius: 24,
-                                  spreadRadius: 4,
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.lock_rounded,
-                              color: AppTheme.verifiedGold,
-                              size: 38,
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-                          UrduAwareText(
-                            isUrdu ? 'کاروباری ساتھی' : 'Karobari Sathi',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 24,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: fontFamily,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          UrduAwareText(
-                            _getStatusText(isUrdu),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: AppTheme.verifiedGold,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          UrduAwareText(
-                            isUrdu
-                                ? 'اپنا 4 ہندسوں کا پن کوڈ درج کریں'
-                                : 'Enter your 4-digit security PIN',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.75),
-                              fontSize: 13,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                          const SizedBox(height: 28),
-
-                          // PIN Dots Indicator
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: List.generate(4, (index) {
-                              final isFilled = index < _enteredPin.length;
-                              return AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                margin:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                                width: 16,
-                                height: 16,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isFilled
-                                      ? (_isError
-                                          ? AppTheme.redColor
-                                          : AppTheme.verifiedGold)
-                                      : AppTheme.slateColor
-                                          .withValues(alpha: 0.4),
-                                  border: Border.all(
-                                    color: isFilled
-                                        ? (_isError
-                                            ? AppTheme.redColor
-                                            : AppTheme.verifiedGold)
-                                        : Colors.white.withValues(alpha: 0.3),
-                                    width: 1.5,
-                                  ),
-                                  boxShadow: isFilled
-                                      ? [
-                                          BoxShadow(
-                                            color: (_isError
-                                                    ? AppTheme.redColor
-                                                    : AppTheme.verifiedGold)
-                                                .withValues(alpha: 0.6),
-                                            blurRadius: 10,
-                                            spreadRadius: 2,
-                                          )
-                                        ]
-                                      : [],
-                                ),
-                              );
-                            }),
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Error text
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 180),
-                            child: _isError
-                                ? UrduAwareText(
-                                    _getErrorText(isUrdu),
-                                    key: const ValueKey('pin-error'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: AppTheme.redColor,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      fontFamily: fontFamily,
-                                    ),
-                                  )
-                                : const SizedBox(
-                                    key: ValueKey('pin-hint'),
-                                    height: 18,
-                                  ),
-                          ),
-
-                          // Forgot PIN button (Linked with Email)
-                          if (!widget.isSettingUp && !_isVerifyingOldPin) ...[
-                            const SizedBox(height: 8),
-                            TextButton(
-                              onPressed: () => _showForgotPinDialog(context, isUrdu, fontFamily),
-                              child: UrduAwareText(
-                                isUrdu ? 'پن بھول گئے؟ (ای میل کے ذریعے بحال کریں)' : 'Forgot PIN? (Recover via Email)',
-                                style: TextStyle(
-                                  color: AppTheme.verifiedGold.withValues(alpha: 0.9),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  fontFamily: fontFamily,
-                                  decoration: TextDecoration.underline,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
-                    // Custom On-Screen Keypad
                     Container(
-                      padding: const EdgeInsets.fromLTRB(32, 20, 32, 28),
+                      padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: AppTheme.darkColor.withValues(alpha: 0.95),
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(36),
-                        ),
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.15),
                         border: Border.all(
-                          color: AppTheme.verifiedGold.withValues(alpha: 0.3),
-                          width: 1.5,
+                          color: Colors.white.withValues(alpha: 0.4),
+                          width: 2,
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.3),
+                            color: Colors.black.withValues(alpha: 0.25),
                             blurRadius: 20,
-                            offset: const Offset(0, -5),
+                            spreadRadius: 4,
                           ),
                         ],
                       ),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'assets/images/icons/zalooq.png',
+                          width: 80,
+                          height: 80,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    UrduAwareText(
+                      isUrdu ? 'کاروباری ساتھی' : 'Karobari Sathi',
+                      style: TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontFamily: fontFamily,
+                        shadows: [
+                          Shadow(
+                            color: Colors.black.withValues(alpha: 0.3),
+                            offset: const Offset(0, 2),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: UrduAwareText(
+                        isUrdu ? 'پرو ڈیجیٹل کھاتہ' : 'PRO LEDGER',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: 0.95),
+                          fontFamily: fontFamily,
+                          letterSpacing: isUrdu ? 0 : 3.0,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Edge-to-Edge Bottom Slate & Gold Card Container spanning screen width
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [AppTheme.slateColor, AppTheme.verifiedGold],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.zero,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.25),
+                      blurRadius: 24,
+                      offset: const Offset(0, -6),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    UrduAwareText(
+                      _getStatusText(isUrdu),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    UrduAwareText(
+                      isUrdu
+                          ? 'اپنا 4 ہندسوں کا پن کوڈ درج کریں'
+                          : 'Enter your 4-digit security PIN',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.white.withValues(alpha: 0.8),
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // PIN Dots Indicator (forced LTR for default style in both languages)
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(4, (index) {
+                          final isFilled = index < _enteredPin.length;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            margin:
+                                const EdgeInsets.symmetric(horizontal: 10),
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isFilled
+                                  ? (_isError
+                                      ? AppTheme.redColor
+                                      : Colors.white)
+                                  : Colors.white.withValues(alpha: 0.3),
+                              border: Border.all(
+                                color: isFilled
+                                    ? (_isError
+                                        ? AppTheme.redColor
+                                        : Colors.white)
+                                    : Colors.white.withValues(alpha: 0.5),
+                                width: 1.5,
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Error text
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: _isError
+                          ? UrduAwareText(
+                              _getErrorText(isUrdu),
+                              key: const ValueKey('pin-error'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: AppTheme.redColor,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                              ),
+                            )
+                          : const SizedBox(
+                              key: ValueKey('pin-hint'),
+                              height: 18,
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Custom On-Screen Keypad inside Edge-to-Edge Card (forced LTR for default 3-column layout in both languages)
+                    Directionality(
+                      textDirection: TextDirection.ltr,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _buildKeypadRow(['1', '2', '3']),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 12),
                           _buildKeypadRow(['4', '5', '6']),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 12),
                           _buildKeypadRow(['7', '8', '9']),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 12),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
@@ -460,7 +584,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                                       icon: Icons.fingerprint_rounded,
                                       onTap: _authenticateWithBiometrics,
                                     )
-                                  : const SizedBox(width: 72, height: 72),
+                                  : const SizedBox(width: 64, height: 64),
                               _buildKeypadButton('0'),
                               _buildKeypadActionKey(
                                 icon: Icons.backspace_rounded,
@@ -471,8 +595,33 @@ class _AppLockScreenState extends State<AppLockScreen> {
                         ],
                       ),
                     ),
+
+                    // Forgot PIN button
+                    if (!widget.isSettingUp &&
+                        !_isVerifyingOldPin &&
+                        !widget.isVerifyingOnly &&
+                        !_isRecoveringPin) ...[
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: () => _showForgotPinDialog(context, isUrdu, fontFamily),
+                        child: UrduAwareText(
+                          isUrdu ? 'پن بھول گئے؟ (ای میل کے ذریعے بحال کریں)' : 'Forgot PIN? (Recover via Email)',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            decoration: TextDecoration.underline,
+                            decorationColor: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -490,18 +639,18 @@ class _AppLockScreenState extends State<AppLockScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: () => _onNumberTap(digit),
-        borderRadius: BorderRadius.circular(36),
-        splashColor: AppTheme.verifiedGold.withValues(alpha: 0.3),
-        highlightColor: AppTheme.verifiedGold.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(32),
+        splashColor: Colors.white.withValues(alpha: 0.3),
+        highlightColor: Colors.white.withValues(alpha: 0.15),
         child: Container(
-          width: 72,
-          height: 72,
+          width: 64,
+          height: 64,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: AppTheme.slateColor.withValues(alpha: 0.25),
+            color: Colors.white.withValues(alpha: 0.15),
             border: Border.all(
-              color: AppTheme.verifiedGold.withValues(alpha: 0.4),
-              width: 1.5,
+              color: Colors.white.withValues(alpha: 0.3),
+              width: 1,
             ),
           ),
           child: Center(
@@ -509,8 +658,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
               digit,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 26,
-                fontWeight: FontWeight.w600,
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+                fontFamily: '',
               ),
             ),
           ),
@@ -527,25 +677,25 @@ class _AppLockScreenState extends State<AppLockScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(36),
-        splashColor: AppTheme.verifiedGold.withValues(alpha: 0.3),
-        highlightColor: AppTheme.verifiedGold.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(32),
+        splashColor: Colors.white.withValues(alpha: 0.3),
+        highlightColor: Colors.white.withValues(alpha: 0.15),
         child: Container(
-          width: 72,
-          height: 72,
+          width: 64,
+          height: 64,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: AppTheme.slateColor.withValues(alpha: 0.2),
+            color: Colors.white.withValues(alpha: 0.15),
             border: Border.all(
-              color: AppTheme.verifiedGold.withValues(alpha: 0.3),
-              width: 1.2,
+              color: Colors.white.withValues(alpha: 0.3),
+              width: 1,
             ),
           ),
           child: Center(
             child: Icon(
               icon,
-              color: AppTheme.verifiedGold,
-              size: 26,
+              color: Colors.white,
+              size: 24,
             ),
           ),
         ),
@@ -557,7 +707,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
     if (_isVerifyingOldPin) {
       return isUrdu ? 'پرانا پن کوڈ درج کریں' : 'Enter old PIN code';
     }
-    if (widget.isSettingUp || (widget.isChangingPin && !_isVerifyingOldPin)) {
+    if (_isRecoveringPin ||
+        widget.isSettingUp ||
+        (widget.isChangingPin && !_isVerifyingOldPin)) {
       if (_newPinCache == null) {
         return isUrdu
             ? 'نیا 4 ہندسوں کا کوڈ درج کریں'
@@ -577,7 +729,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
     if (_isVerifyingOldPin) {
       return isUrdu ? 'پرانا پن کوڈ درست نہیں ہے' : 'Old PIN is incorrect';
     }
-    if (widget.isSettingUp || widget.isChangingPin) {
+    if (widget.isSettingUp || widget.isChangingPin || _isRecoveringPin) {
       return isUrdu ? 'پن کوڈ میچ نہیں ہوا' : 'PINs do not match';
     }
     return isUrdu ? 'غلط پن کوڈ' : 'Wrong PIN Code';
@@ -634,7 +786,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
         return;
       }
 
-      if (widget.isSettingUp || widget.isChangingPin) {
+      if (widget.isSettingUp || widget.isChangingPin || _isRecoveringPin) {
         if (_newPinCache == null) {
           setState(() {
             _newPinCache = cleanPin;
@@ -644,7 +796,12 @@ class _AppLockScreenState extends State<AppLockScreen> {
           if (cleanPin == _newPinCache) {
             await securityService.setNewPin(cleanPin);
             if (mounted) {
-              Navigator.pop(context, true);
+              if (_isRecoveringPin) {
+                setState(() => _isRecoveringPin = false);
+                widget.onUnlock?.call();
+              } else {
+                Navigator.pop(context, true);
+              }
             }
           } else {
             setState(() {

@@ -87,7 +87,14 @@ class _HomeScreenState extends State<HomeScreen> {
           .where((t) =>
               t.isQuickBill &&
               DateFormat('yyyy-MM-dd').format(t.date) == todayKey)
-          .fold(0.0, (sum, t) => sum + t.amount.abs());
+          .fold(0.0, (sum, t) {
+        final billSale = t.subtotal > 0
+            ? (t.subtotal - t.discountAmount).clamp(0.0, double.infinity)
+            : ((t.receivedAmount + t.pendingAmount) > 0
+                ? (t.receivedAmount + t.pendingAmount)
+                : t.amount.abs());
+        return sum + billSale;
+      });
     } catch (_) {
       return 0.0;
     }
@@ -681,9 +688,23 @@ class _HomeScreenState extends State<HomeScreen> {
             Row(
               children: [
                 Expanded(
-                  child: Consumer<WorkerService>(
-                    builder: (context, workerService, _) {
-                      final workerCount = workerService.workers.length;
+                  child: Consumer2<DatabaseService, WorkerService>(
+                    builder: (context, databaseService, workerService, _) {
+                      final dbWorkerIds = databaseService.accounts
+                          .where((a) =>
+                              a.isActive &&
+                              a.isWorkerAccount &&
+                              !workerService.isHiddenFromDirectory(a.id))
+                          .map((a) => a.id);
+                      final hiveWorkerIds = workerService.workers
+                          .where((w) =>
+                              !workerService.isHiddenFromDirectory(w.id))
+                          .map((w) => w.id);
+                      final allWorkerIds = <String>{
+                        ...dbWorkerIds,
+                        ...hiveWorkerIds,
+                      };
+                      final workerCount = allWorkerIds.length;
                       return _quickActionCard(
                         isUrdu: isUrdu,
                         fontFamily: fontFamily,
@@ -693,9 +714,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             : 'All workers & technicians record',
                         icon: PhosphorIcons.users(),
                         color: AppTheme.themeColor,
-                        badge: workerCount > 0
-                            ? '$workerCount ${isUrdu ? 'مزدور' : 'Workers'}'
-                            : null,
+                        badge: '$workerCount',
                         onTap: () {
                           Navigator.push(
                             context,

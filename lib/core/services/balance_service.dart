@@ -1,11 +1,13 @@
-import 'package:flutter/material.dart';
-import 'package:hive/hive.dart';
+import 'package:flutter/foundation.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/transaction_model.dart';
 
 class BalanceService with ChangeNotifier {
   Box<Account>? _accountsBox;
   Box<Transaction>? _transactionsBox;
+  ValueListenable<Box<Account>>? _accountsListenable;
+  ValueListenable<Box<Transaction>>? _transactionsListenable;
 
   BalanceService() {
     _init();
@@ -19,10 +21,21 @@ class BalanceService with ChangeNotifier {
       _transactionsBox = Hive.isBoxOpen('transactions')
           ? Hive.box<Transaction>('transactions')
           : await Hive.openBox<Transaction>('transactions');
+      _accountsListenable = _accountsBox!.listenable();
+      _transactionsListenable = _transactionsBox!.listenable();
+      _accountsListenable!.addListener(notifyListeners);
+      _transactionsListenable!.addListener(notifyListeners);
       notifyListeners();
     } catch (e) {
       debugPrint("BalanceService Initialization Error: $e");
     }
+  }
+
+  @override
+  void dispose() {
+    _accountsListenable?.removeListener(notifyListeners);
+    _transactionsListenable?.removeListener(notifyListeners);
+    super.dispose();
   }
 
   // Helper to ensure boxes are ready
@@ -88,7 +101,10 @@ class BalanceService with ChangeNotifier {
   double calculateAccountIncome(String accountId) {
     if (!_isReady) return 0.0;
     final transactions = _transactionsBox!.values
-        .where((t) => t.accountId == accountId && t.type == 'income')
+        .where((t) =>
+            t.accountId == accountId &&
+            t.type == 'income' &&
+            !t.isWorkerPayrollTransaction)
         .toList();
 
     return transactions.fold(
@@ -101,7 +117,10 @@ class BalanceService with ChangeNotifier {
   double calculateAccountExpense(String accountId) {
     if (!_isReady) return 0.0;
     final transactions = _transactionsBox!.values
-        .where((t) => t.accountId == accountId && t.type == 'expense')
+        .where((t) =>
+            t.accountId == accountId &&
+            t.type == 'expense' &&
+            !t.isWorkerPayrollTransaction)
         .toList();
 
     return transactions.fold(
@@ -262,7 +281,7 @@ class BalanceService with ChangeNotifier {
     }
 
     // Deduct for high pending amount
-    if (totalPending > totalBalance * 0.5) {
+    if (totalBalance > 0 && totalPending > totalBalance * 0.5) {
       score -= 20;
     }
 
@@ -298,7 +317,7 @@ class BalanceService with ChangeNotifier {
     final Map<String, double> trend = {};
 
     for (int i = 5; i >= 0; i--) {
-      final date = DateTime(now.year, now.month - i);
+      final date = DateTime(now.year, now.month - i, 1);
       final summary = calculateMonthlySummary(date.year, date.month);
       final monthKey = '${date.year}-${date.month.toString().padLeft(2, '0')}';
       trend[monthKey] = summary['net']!;

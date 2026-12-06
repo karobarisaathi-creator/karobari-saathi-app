@@ -197,13 +197,13 @@ class _WorkersListScreenState extends State<WorkersListScreen> {
                                           },
                                           onMessage: () {},
                                         ),
-                                        Positioned(
-                                          top: 8,
-                                          right: 8,
+                                        PositionedDirectional(
+                                          top: 0,
+                                          end: 4,
                                           child: PopupMenuButton<String>(
                                             icon: Icon(
-                                              PhosphorIcons.dotsThreeVertical(),
-                                              size: 18,
+                                              Icons.more_horiz,
+                                              size: 24,
                                               color: AppTheme.textSecondary,
                                             ),
                                             onSelected: (val) async {

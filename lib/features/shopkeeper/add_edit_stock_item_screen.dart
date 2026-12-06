@@ -12,9 +12,11 @@ import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/models/stock_item_model.dart';
 import 'package:account_app/core/services/stock_service.dart';
 import 'package:account_app/core/services/language_service.dart';
+import 'package:account_app/core/services/usage_limit_service.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/widgets/app_button.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
+import 'package:account_app/features/settings/subscription_screen.dart';
 
 class AddEditStockItemScreen extends StatefulWidget {
   final StockItem? initialItem;
@@ -338,7 +340,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                 ],
               ),
 
-
               // ═══ 2. بنیادی معلومات ═══
               _buildSectionCard(
                 title: isUrdu ? 'بنیادی معلومات' : 'Basic Information',
@@ -386,7 +387,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                 ],
               ),
 
-
               // ═══ 3. کیٹیگری اور اکائی ═══
               _buildSectionCard(
                 title: isUrdu ? 'کیٹیگری اور اکائی' : 'Category & Unit',
@@ -426,7 +426,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                   ),
                 ],
               ),
-
 
               // ═══ 4. قیمت ═══
               _buildSectionCard(
@@ -502,7 +501,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                 ],
               ),
 
-
               // ═══ 5. اسٹاک ═══
               _buildSectionCard(
                 title: isUrdu ? 'اسٹاک اور الرٹ' : 'Stock & Alerts',
@@ -547,7 +545,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                 ],
               ),
 
-
               // ═══ 6. اضافی تفصیلات ═══
               _buildSectionCard(
                 title: isUrdu ? 'اضافی تفصیلات' : 'Additional Details',
@@ -582,7 +579,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                   ),
                 ],
               ),
-
 
               // ═══ 7. سپلائر اور وارنٹی ═══
               _buildSectionCard(
@@ -619,7 +615,6 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                   ),
                 ],
               ),
-
 
               // ═══ 8. خصوصیات ═══
               _buildSectionCard(
@@ -1126,10 +1121,14 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: Icon(PhosphorIcons.images(), color: AppTheme.themeColor),
+                leading:
+                    Icon(PhosphorIcons.images(), color: AppTheme.themeColor),
                 title: UrduAwareText(
-                  isUrdu ? 'گیلری سے منتخب کریں (ایک یا زیادہ)' : 'Choose from Gallery (One or more)',
-                  style: TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
+                  isUrdu
+                      ? 'گیلری سے منتخب کریں (ایک یا زیادہ)'
+                      : 'Choose from Gallery (One or more)',
+                  style: TextStyle(
+                      fontFamily: fontFamily, fontWeight: FontWeight.bold),
                 ),
                 onTap: () {
                   Navigator.pop(context);
@@ -1137,10 +1136,12 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
                 },
               ),
               ListTile(
-                leading: Icon(PhosphorIcons.camera(), color: AppTheme.themeColor),
+                leading:
+                    Icon(PhosphorIcons.camera(), color: AppTheme.themeColor),
                 title: UrduAwareText(
                   isUrdu ? 'کیمرے سے تصویر لیں' : 'Take a Photo',
-                  style: TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                      fontFamily: fontFamily, fontWeight: FontWeight.bold),
                 ),
                 onTap: () {
                   Navigator.pop(context);
@@ -1263,18 +1264,69 @@ class _AddEditStockItemScreenState extends State<AddEditStockItemScreen> {
   // بارکوڈ اسکینر
   // ═══════════════════════════════════════════
   Future<void> _openBarcodeScanner(bool isUrdu) async {
-    final barcode = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _BarcodeScannerDialog(isUrdu: isUrdu),
-    );
+    final usageLimits = UsageLimitService();
+    try {
+      final scanAccess = await usageLimits.canScan();
+      if (!mounted) return;
+      if (scanAccess['allowed'] != true) {
+        final navigator = Navigator.of(context);
+        final upgrade = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: UrduAwareText(
+              isUrdu ? 'روزانہ اسکین کی حد پوری' : 'Daily scan limit reached',
+            ),
+            content: UrduAwareText(
+              isUrdu
+                  ? 'مفت پلان میں روزانہ 3 بارکوڈ اسکین کیے جا سکتے ہیں۔ پرو میں لامحدود اسکین دستیاب ہیں۔'
+                  : 'The Free plan includes 3 barcode scans per day. Pro includes unlimited scans.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: UrduAwareText(isUrdu ? 'بعد میں' : 'Not now'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: UrduAwareText(isUrdu ? 'پرو دیکھیں' : 'View Pro'),
+              ),
+            ],
+          ),
+        );
+        if (upgrade != true || !navigator.mounted) return;
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => const SubscriptionScreen(),
+          ),
+        );
+        return;
+      }
 
-    if (barcode == null || !mounted) return;
+      final barcode = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _BarcodeScannerDialog(isUrdu: isUrdu),
+      );
 
-    _barcodeController.value = TextEditingValue(
-      text: barcode,
-      selection: TextSelection.collapsed(offset: barcode.length),
-    );
+      if (barcode == null || !mounted) return;
+
+      _barcodeController.value = TextEditingValue(
+        text: barcode,
+        selection: TextSelection.collapsed(offset: barcode.length),
+      );
+      await usageLimits.incrementScan();
+    } catch (error, stackTrace) {
+      debugPrint('Unable to apply barcode scan limit: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        AppToast.error(
+          context,
+          isUrdu
+              ? 'بارکوڈ اسکین نہیں ہو سکا۔ دوبارہ کوشش کریں۔'
+              : 'Barcode scan could not be completed. Try again.',
+        );
+      }
+    }
   }
 
   // ═══════════════════════════════════════════

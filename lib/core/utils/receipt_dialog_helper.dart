@@ -12,12 +12,17 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
 import 'package:account_app/core/models/transaction_model.dart';
 import 'package:account_app/core/models/account_model.dart';
+import 'package:account_app/core/models/contract_model.dart';
 import 'package:account_app/core/models/notification_model.dart';
 import 'package:account_app/core/services/database_service.dart';
+import 'package:account_app/core/services/contract_service.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/notification_service.dart';
+import 'package:account_app/core/services/worker_payroll_service.dart';
+import 'package:account_app/core/models/worker_payroll_model.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/widgets/app_button.dart';
+import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/constants/quick_bill_constants.dart';
 
 // ═══ نئی تین فائلیں ═══
@@ -31,16 +36,16 @@ import 'package:account_app/features/professions/add_project_transaction_screen.
 
 class ReceiptDialogHelper {
   static Future<void> showReceiptDialog(
-      BuildContext context, {
-        required Transaction transaction,
-        Account? account,
-        AppNotification? notification,
-        bool isLocalTransaction = true,
-        bool showAddButton = false,
-        bool showDeleteButton = false,
-        VoidCallback? onAddPressed,
-        VoidCallback? onDeletePressed,
-      }) async {
+    BuildContext context, {
+    required Transaction transaction,
+    Account? account,
+    AppNotification? notification,
+    bool isLocalTransaction = true,
+    bool showAddButton = false,
+    bool showDeleteButton = false,
+    VoidCallback? onAddPressed,
+    VoidCallback? onDeletePressed,
+  }) async {
     return showDialog<void>(
       context: context,
       builder: (dialogContext) {
@@ -150,10 +155,10 @@ class _ReceiptDialogContentState extends State<_ReceiptDialogContent> {
     final partyPhone = isIncomingNotification
         ? senderPhone
         : (addedSenderPhone.isNotEmpty
-        ? addedSenderPhone
-        : (accountPhone.isNotEmpty
-        ? accountPhone
-        : widget.transaction.customerPhone ?? ''));
+            ? addedSenderPhone
+            : (accountPhone.isNotEmpty
+                ? accountPhone
+                : widget.transaction.customerPhone ?? ''));
 
     // ⭐ اصول: اوپر ہمیشہ میرا نام (Business Name)، نیچے بنام میں پارٹی کا نام
     _businessName = userName;
@@ -224,14 +229,14 @@ class _ReceiptDialogContentState extends State<_ReceiptDialogContent> {
       final profile = snapshot.data();
       setState(() {
         final profileName = (profile?['displayName'] ??
-            profile?['name'] ??
-            profile?['businessName'] ??
-            '')
+                profile?['name'] ??
+                profile?['businessName'] ??
+                '')
             .toString()
             .trim();
         final profilePhone = (profile?['phoneNumber'] ?? '').toString();
         final profileAddress =
-        (profile?['businessAddress'] ?? '').toString().trim();
+            (profile?['businessAddress'] ?? '').toString().trim();
 
         // ⭐ ہمیشہ اوپر میرا نام (profileName) رہے گا
         if (profileName.isNotEmpty) _businessName = profileName;
@@ -278,6 +283,130 @@ class _ReceiptDialogContentState extends State<_ReceiptDialogContent> {
   void _onEditPressed(BuildContext context) {
     Navigator.of(context).pop();
 
+    final reference = widget.transaction.referenceNumber;
+    final paymentPrefix = '${Transaction.workerWagePaymentReference}:';
+    if (reference?.startsWith(paymentPrefix) == true) {
+      final paymentId = reference!.substring(paymentPrefix.length);
+      final payrollService =
+          Provider.of<WorkerPayrollService>(context, listen: false);
+      WorkerWagePayment? payment;
+      for (final entry in payrollService.getPaymentsForWorker(
+        widget.transaction.accountId,
+      )) {
+        if (entry.id == paymentId) {
+          payment = entry;
+          break;
+        }
+      }
+      final databaseService =
+          Provider.of<DatabaseService>(context, listen: false);
+      final worker = widget.account ??
+          databaseService.getAccount(widget.transaction.accountId);
+      final resolvedPayment = payment;
+      if (resolvedPayment == null || worker == null) {
+        final isUrdu =
+            Provider.of<LanguageService>(context, listen: false).isUrdu;
+        AppToast.error(
+          context,
+          isUrdu
+              ? 'ادائیگی میں ترمیم کے لیے ریکارڈ نہیں ملا'
+              : 'Could not load worker payment for editing',
+        );
+        return;
+      }
+      final contractService =
+          Provider.of<ContractService>(context, listen: false);
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => AddTransactionScreen(
+            account: worker,
+            transactionToEdit: widget.transaction,
+            workerWagePaymentToEdit: resolvedPayment,
+            fixedTransactionType: 'expense',
+            mode: AddTransactionMode.workerWagePayment,
+            initialContractId: contractService.contractIdForPayrollPayment(
+              resolvedPayment.id,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final databaseService =
+        Provider.of<DatabaseService>(context, listen: false);
+    final contractService =
+        Provider.of<ContractService>(context, listen: false);
+    final supplierCreditPrefix =
+        Transaction.contractSupplierCreditReferencePrefix;
+    if (reference?.startsWith(supplierCreditPrefix) == true) {
+      final baseTransactionId =
+          reference!.substring(supplierCreditPrefix.length);
+      final baseTransaction = databaseService.getTransaction(baseTransactionId);
+      ContractModel? contract;
+      for (final entry in contractService.contracts) {
+        if (entry.id == widget.transaction.contractId) {
+          contract = entry;
+          break;
+        }
+      }
+      if (baseTransaction == null || contract == null) {
+        final isUrdu =
+            Provider.of<LanguageService>(context, listen: false).isUrdu;
+        AppToast.error(
+          context,
+          isUrdu
+              ? 'سپلائر کے خرچ میں ترمیم کے لیے ریکارڈ نہیں ملا'
+              : 'Could not load the linked supplier expense',
+        );
+        return;
+      }
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => AddProjectTransactionScreen(
+            contract: contract,
+            transactionToEdit: baseTransaction,
+          ),
+        ),
+      );
+      return;
+    }
+
+    final contractPaymentId = contractService.clientPaymentIdForTransaction(
+      widget.transaction.contractId,
+      widget.transaction.id,
+    );
+    if (contractPaymentId != null) {
+      final party = widget.account ??
+          databaseService.getAccount(widget.transaction.accountId);
+      if (party == null) {
+        final isUrdu =
+            Provider.of<LanguageService>(context, listen: false).isUrdu;
+        AppToast.error(
+          context,
+          isUrdu
+              ? 'قسط میں ترمیم کے لیے پارٹی کا کھاتہ نہیں ملا'
+              : 'Could not load the party account for editing',
+        );
+        return;
+      }
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => AddTransactionScreen(
+            account: party,
+            transactionToEdit: widget.transaction,
+            fixedTransactionType: widget.transaction.type,
+            mode: AddTransactionMode.contractInstallment,
+            initialContractId: widget.transaction.contractId,
+          ),
+        ),
+      );
+      return;
+    }
+
     if (widget.transaction.isQuickBill) {
       Navigator.push(
         context,
@@ -292,7 +421,7 @@ class _ReceiptDialogContentState extends State<_ReceiptDialogContent> {
 
     if (widget.transaction.accountId == 'default_account' &&
         widget.transaction.professionId != null) {
-      final db = Provider.of<DatabaseService>(context, listen: false);
+      final db = databaseService;
       final profession = db.getProfession(widget.transaction.professionId!);
       if (profession != null) {
         Navigator.push(
@@ -389,38 +518,38 @@ class _ReceiptDialogContentState extends State<_ReceiptDialogContent> {
                   child: Screenshot(
                     controller: _screenshotController,
                     child: savedEntry == null
-                    // کوئی کھاتے کی انٹری نہیں → Base (Outgoing)
+                        // کوئی کھاتے کی انٹری نہیں → Base (Outgoing)
                         ? BaseLedgerWidget(
-                      transaction: widget.transaction,
-                      account: targetAccount,
-                      businessName: _businessName,
-                      businessPhone: _businessPhone,
-                      businessAddress: _businessAddress,
-                      billedToName: _billedToName,
-                      billedToPhone: _billedToPhone,
-                      isIncomingReceipt: _showCounterpartyOnTop,
-                    )
+                            transaction: widget.transaction,
+                            account: targetAccount,
+                            businessName: _businessName,
+                            businessPhone: _businessPhone,
+                            businessAddress: _businessAddress,
+                            billedToName: _billedToName,
+                            billedToPhone: _billedToPhone,
+                            isIncomingReceipt: _showCounterpartyOnTop,
+                          )
                         : showSavedEntry
-                    // کھاتے کی انٹری — Incoming (پارٹی کی طرف)
-                        ? IncomingReceiptWidget(
-                      transaction: savedEntry,
-                      account: targetAccount,
-                      businessName: _businessName,
-                      businessPhone: _businessPhone,
-                      businessAddress: _businessAddress,
-                      billedToName: _billedToName,
-                      billedToPhone: _billedToPhone,
-                    )
-                    // اصل ٹرانزیکشن — Outgoing (میری طرف)
-                        : OutgoingReceiptWidget(
-                      transaction: originalTransaction,
-                      account: null,
-                      businessName: _businessName,
-                      businessPhone: _businessPhone,
-                      businessAddress: _businessAddress,
-                      billedToName: _billedToName,
-                      billedToPhone: _billedToPhone,
-                    ),
+                            // کھاتے کی انٹری — Incoming (پارٹی کی طرف)
+                            ? IncomingReceiptWidget(
+                                transaction: savedEntry,
+                                account: targetAccount,
+                                businessName: _businessName,
+                                businessPhone: _businessPhone,
+                                businessAddress: _businessAddress,
+                                billedToName: _billedToName,
+                                billedToPhone: _billedToPhone,
+                              )
+                            // اصل ٹرانزیکشن — Outgoing (میری طرف)
+                            : OutgoingReceiptWidget(
+                                transaction: originalTransaction,
+                                account: null,
+                                businessName: _businessName,
+                                businessPhone: _businessPhone,
+                                businessAddress: _businessAddress,
+                                billedToName: _billedToName,
+                                billedToPhone: _billedToPhone,
+                              ),
                   ),
                 ),
               ),
@@ -491,7 +620,7 @@ class _ReceiptDialogContentState extends State<_ReceiptDialogContent> {
                           child: AppButton(
                             text: isUrdu ? 'شیئر کریں' : 'Share',
                             onPressed:
-                            _isSharing ? null : () => _shareReceipt(isUrdu),
+                                _isSharing ? null : () => _shareReceipt(isUrdu),
                             icon: PhosphorIcons.shareNetwork(),
                             color: AppTheme.themeColor,
                             size: AppButtonSize.small,

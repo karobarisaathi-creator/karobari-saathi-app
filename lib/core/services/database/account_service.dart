@@ -47,16 +47,26 @@ class AccountService extends BaseService {
             .where((t) => t.accountId == accountId)
             .toList() ??
         [];
-    for (var transaction in transactionsToDelete) {
-      await transactionsBox?.delete(transaction.id);
-      if (auth.currentUser != null) {
-        await firestore
-            .collection('users')
-            .doc(auth.currentUser!.uid)
-            .collection('transactions')
-            .doc(transaction.id)
-            .delete();
-      }
+    // Local delete — parallel
+    await Future.wait(
+      transactionsToDelete.map((t) async => transactionsBox?.delete(t.id)),
+    );
+
+    // Cloud delete — parallel (fire and forget)
+    if (auth.currentUser != null) {
+      final uid = auth.currentUser!.uid;
+      Future.wait(
+        transactionsToDelete.map(
+          (t) => firestore
+              .collection('users')
+              .doc(uid)
+              .collection('transactions')
+              .doc(t.id)
+              .delete()
+              .catchError(
+                  (e) => debugPrint('Offline Sync: Transaction deletion delayed: $e')),
+        ),
+      ).ignore();
     }
 
     // 🆕 کلاؤڈ سے اکاؤنٹ ڈیلیٹ کریں (Fire and Forget)

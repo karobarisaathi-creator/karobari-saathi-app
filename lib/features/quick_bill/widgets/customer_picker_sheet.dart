@@ -79,27 +79,38 @@ class _CustomerPickerSheetState extends State<CustomerPickerSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(
-                color: AppTheme.darkColor,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFCBD5E1),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Row(
                 children: [
                   Expanded(
                     child: UrduAwareText(
-                      isUrdu ? 'گاہک منتخب کریں' : 'Select customer',
+                      isUrdu ? 'گاہک / پارٹی منتخب کریں' : 'Select Party / Customer',
                       style: const TextStyle(
-                        fontSize: 18,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        color: AppTheme.darkColor,
                       ),
                     ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, color: Colors.white),
+                    icon: const Icon(Icons.close_rounded,
+                        color: AppTheme.darkColor, size: 22),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
                   ),
                 ],
               ),
@@ -113,94 +124,70 @@ class _CustomerPickerSheetState extends State<CustomerPickerSheet> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Add New Party List Button (above Search Bar)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            decoration: BoxDecoration(
-                              color: AppTheme.themeColor.withValues(
-                                alpha: 0.08,
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: AppTheme.themeColor.withValues(
-                                  alpha: 0.2,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: SearchSortBar(
+                                  controller: _searchController,
+                                  padding: EdgeInsets.zero,
+                                  hintText: isUrdu
+                                      ? 'نام یا فون سے تلاش کریں...'
+                                      : 'Search by name or phone...',
+                                  onSearchChanged: (v) =>
+                                      setState(() => _query = v),
                                 ),
-                                width: 1,
                               ),
-                            ),
-                            child: Material(
-                              color: Colors.transparent,
-                              borderRadius: BorderRadius.circular(12),
-                              child: ListTile(
-                                dense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 2,
-                                ),
-                                leading: Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.themeColor,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    PhosphorIcons.userPlus(
-                                      PhosphorIconsStyle.bold,
+                              const SizedBox(width: 8),
+                              Material(
+                                color: AppTheme.themeColor,
+                                borderRadius: BorderRadius.circular(16),
+                                child: InkWell(
+                                  onTap: () async {
+                                    Navigator.pop(context);
+                                    await Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => const AddPartyScreen(),
+                                      ),
+                                    );
+                                  },
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Container(
+                                    height: 42,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
+                                    alignment: Alignment.center,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          PhosphorIcons.userPlus(
+                                            PhosphorIconsStyle.bold,
+                                          ),
+                                          color: Colors.white,
+                                          size: 17,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        UrduAwareText(
+                                          isUrdu ? 'نیا پارٹی' : 'Add Party',
+                                          style: TextStyle(
+                                            fontFamily:
+                                                isUrdu ? 'NooriNastaleeq' : null,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    color: Colors.white,
-                                    size: 18,
                                   ),
                                 ),
-                                title: UrduAwareText(
-                                  isUrdu
-                                      ? 'نیا پارٹی / اکاؤنٹ شامل کریں'
-                                      : 'Add New Party / Account',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.darkColor,
-                                  ),
-                                ),
-                                trailing: Icon(
-                                  isUrdu
-                                      ? Icons.chevron_left_rounded
-                                      : Icons.chevron_right_rounded,
-                                  color: AppTheme.themeColor,
-                                ),
-                                onTap: () async {
-                                  Navigator.pop(context);
-                                  await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => const AddPartyScreen(),
-                                    ),
-                                  );
-                                },
                               ),
-                            ),
-                          ),
-                          SearchSortBar(
-                            controller: _searchController,
-                            padding: EdgeInsets.zero,
-                            hintText: isUrdu
-                                ? 'نام یا فون نمبر سے تلاش کریں'
-                                : 'Search by name or phone',
-                            onSearchChanged: (v) => setState(() => _query = v),
-                          ),
-                          const SizedBox(height: 8),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: UrduAwareText(
-                              isUrdu ? 'حالیہ پارٹیاں' : 'Recent parties',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: Colors.black54,
-                              ),
-                            ),
+                            ],
                           ),
                         ],
                       ),

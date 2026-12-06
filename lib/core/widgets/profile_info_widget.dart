@@ -36,10 +36,12 @@ class ProfileInfoWidget extends StatelessWidget {
   final double? customSize;
   final double? borderRadius;
   final double verticalSpacing;
+  final double? phoneVerticalSpacing;
   final String? reputationLabel;
   final Color? reputationColor;
   final Color? reputationBgColor;
   final bool isAddressBold;
+  final double avatarVerticalOffset;
   final Color? addressColor;
   final VoidCallback? onAvatarTap;
 
@@ -70,10 +72,12 @@ class ProfileInfoWidget extends StatelessWidget {
     this.customSize,
     this.borderRadius,
     this.verticalSpacing = 4.0,
+    this.phoneVerticalSpacing,
     this.reputationLabel,
     this.reputationColor,
     this.reputationBgColor,
     this.isAddressBold = false,
+    this.avatarVerticalOffset = 0,
     this.addressColor,
     this.onAvatarTap,
   });
@@ -161,6 +165,7 @@ class ProfileInfoWidget extends StatelessWidget {
       effectiveTextColor,
       effectiveSubtitleColor,
       size,
+      avatarVerticalOffset,
     );
   }
 
@@ -310,7 +315,7 @@ class ProfileInfoWidget extends StatelessWidget {
           ),
         ],
         if (phone.isNotEmpty || (address != null && address!.isNotEmpty)) ...[
-          SizedBox(height: verticalSpacing),
+          SizedBox(height: phoneVerticalSpacing ?? verticalSpacing),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -372,12 +377,16 @@ class ProfileInfoWidget extends StatelessWidget {
     Color effectiveTextColor,
     Color effectiveSubtitleColor,
     double size,
+    double avatarVerticalOffset,
   ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       mainAxisSize: MainAxisSize.max,
       children: [
-        imagePart,
+        Transform.translate(
+          offset: Offset(0, avatarVerticalOffset),
+          child: imagePart,
+        ),
         const SizedBox(width: 12),
         Flexible(
           child: Column(
@@ -488,7 +497,7 @@ class ProfileInfoWidget extends StatelessWidget {
               ],
               if (phone.isNotEmpty ||
                   (address != null && address!.isNotEmpty)) ...[
-                SizedBox(height: verticalSpacing),
+                SizedBox(height: phoneVerticalSpacing ?? verticalSpacing),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(

@@ -1,4 +1,5 @@
 // lib/core/models/profession_model.dart
+
 import 'package:hive/hive.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -6,29 +7,18 @@ import 'package:account_app/l10n/app_localizations.dart';
 
 part 'profession_model.g.dart';
 
-// پیشے کی اقسام
 @HiveType(typeId: 10)
 enum ProfessionCategory {
-  @HiveField(0)
-  agriculture, // زراعت
-  @HiveField(1)
-  manufacturing, // مینوفیکچرنگ
-  @HiveField(2)
-  services, // سروسز
-  @HiveField(3)
-  retail, // رٹیل
-  @HiveField(4)
-  construction, // تعمیرات
-  @HiveField(5)
-  education, // تعلیم
-  @HiveField(6)
-  healthcare, // صحت
-  @HiveField(7)
-  transportation, // ٹرانسپورٹ
-  @HiveField(8)
-  technology, // ٹیکنالوجی
-  @HiveField(9)
-  general, // عام
+  @HiveField(0) agriculture,
+  @HiveField(1) manufacturing,
+  @HiveField(2) services,
+  @HiveField(3) retail,
+  @HiveField(4) construction,
+  @HiveField(5) education,
+  @HiveField(6) healthcare,
+  @HiveField(7) transportation,
+  @HiveField(8) technology,
+  @HiveField(9) general,
 }
 
 String _legacyProfessionNotes(String? description) {
@@ -38,82 +28,37 @@ String _legacyProfessionNotes(String? description) {
 
 @HiveType(typeId: 4)
 class Profession {
-  @HiveField(0)
-  final String id;
+  @HiveField(0) final String id;
+  @HiveField(1) final String name;
+  @HiveField(2) final List<String> categories;
+  @HiveField(3) final bool? isActive;
+  @HiveField(4) final double totalIncome;
+  @HiveField(5) final double totalExpense;
+  @HiveField(6) final DateTime createdAt;
+  @HiveField(7) final DateTime updatedAt;
+  @HiveField(8) final String? description;
+  @HiveField(9) final double totalProduction;
+  @HiveField(10) String productionUnit;
+  @HiveField(11) final String season;
+  @HiveField(12) final double targetProduction;
+  @HiveField(13) final Map<String, double>? budgetLimits;
+  @HiveField(14) final String seasonKey;
+  @HiveField(15) final double benchmarkCostPerUnit;
+  @HiveField(16) final ProfessionCategory categoryType;
+  @HiveField(17) final Map<String, dynamic>? customMetrics;
+  @HiveField(18) final bool? isMaster;
+  @HiveField(19) final String? parentId;
+  @HiveField(20, defaultValue: '') final String cropType;
+  @HiveField(21, defaultValue: 0.0) final double areaAcres;
+  @HiveField(22, defaultValue: 0.0) final double rentPerAcre;
+  @HiveField(23, defaultValue: 0.0) final double productionMun;
+  @HiveField(24) final String notes;
 
-  @HiveField(1)
-  final String name;
-
-  @HiveField(2)
-  final List<String> categories;
-
-  @HiveField(3)
-  final bool? isActive;
-
-  @HiveField(4)
-  final double totalIncome;
-
-  @HiveField(5)
-  final double totalExpense;
-
-  @HiveField(6)
-  final DateTime createdAt;
-
-  @HiveField(7)
-  final DateTime updatedAt;
-
-  @HiveField(8)
-  final String? description;
-
-  @HiveField(9)
-  final double totalProduction;
-
-  @HiveField(10)
-  String productionUnit; // mutable for flexibility
-
-  @HiveField(11)
-  final String season;
-
-  // نیے فیلڈز
-  @HiveField(12)
-  final double targetProduction;
-
-  @HiveField(13)
-  final Map<String, double>? budgetLimits;
-
-  @HiveField(14)
-  final String seasonKey;
-
-  @HiveField(15)
-  final double benchmarkCostPerUnit;
-
-  @HiveField(16)
-  final ProfessionCategory categoryType;
-
-  @HiveField(17)
-  final Map<String, dynamic>? customMetrics;
-
-  @HiveField(18)
-  final bool? isMaster;
-
-  @HiveField(19)
-  final String? parentId;
-
-  // 🌾 زرعی فیلڈز (Farming fields)
-  @HiveField(20, defaultValue: '')
-  final String cropType;
-
-  @HiveField(21, defaultValue: 0.0)
-  final double areaAcres;
-
-  @HiveField(22, defaultValue: 0.0)
-  final double rentPerAcre;
-
-  @HiveField(23, defaultValue: 0.0)
-  final double productionMun;
-
-  @HiveField(24)
-  final String notes;
+  // ✨ نئے فیلڈز
+  @HiveField(25, defaultValue: []) final List<String> imagePaths;
+  @HiveField(26, defaultValue: []) final List<String> milestones;
+  @HiveField(27) final DateTime? startDate; // سیزن کا اصل آغاز
+  @HiveField(28) final DateTime? endDate;   // سیزن کا اصل اختتام
 
   Profession({
     required this.id,
@@ -141,9 +86,12 @@ class Profession {
     this.rentPerAcre = 0.0,
     this.productionMun = 0.0,
     String? notes,
+    this.imagePaths = const [],
+    this.milestones = const [],
+    this.startDate,
+    this.endDate,
   }) : notes = notes ?? _legacyProfessionNotes(description);
 
-  // Map میں تبدیل
   Map<String, dynamic> toMap() {
     return {
       'id': id,
@@ -171,10 +119,13 @@ class Profession {
       'rentPerAcre': rentPerAcre,
       'productionMun': productionMun,
       'notes': notes,
+      'imagePaths': imagePaths,
+      'milestones': milestones,
+      'startDate': startDate?.toIso8601String(),
+      'endDate': endDate?.toIso8601String(),
     };
   }
 
-  // Map سے Profession بنانا
   factory Profession.fromMap(Map<String, dynamic> map) {
     DateTime parseDate(dynamic dateVal) {
       if (dateVal == null) return DateTime.now();
@@ -183,10 +134,17 @@ class Profession {
       return DateTime.now();
     }
 
+    DateTime? parseNullableDate(dynamic dateVal) {
+      if (dateVal == null) return null;
+      if (dateVal is Timestamp) return dateVal.toDate();
+      if (dateVal is String) return DateTime.tryParse(dateVal);
+      return null;
+    }
+
     ProfessionCategory parseCategory(String? cat) {
       if (cat == null) return ProfessionCategory.general;
       return ProfessionCategory.values.firstWhere(
-        (e) => e.name == cat,
+            (e) => e.name == cat,
         orElse: () => ProfessionCategory.general,
       );
     }
@@ -221,10 +179,13 @@ class Profession {
       rentPerAcre: (map['rentPerAcre'] ?? 0.0).toDouble(),
       productionMun: (map['productionMun'] ?? 0.0).toDouble(),
       notes: map.containsKey('notes') ? map['notes']?.toString() ?? '' : null,
+      imagePaths: (map['imagePaths'] as List?)?.cast<String>() ?? const [],
+      milestones: (map['milestones'] as List?)?.cast<String>() ?? const [],
+      startDate: parseNullableDate(map['startDate']),
+      endDate: parseNullableDate(map['endDate']),
     );
   }
 
-  // کاپی بنانا
   Profession copyWith({
     String? id,
     String? name,
@@ -251,6 +212,12 @@ class Profession {
     double? rentPerAcre,
     double? productionMun,
     String? notes,
+    List<String>? imagePaths,
+    List<String>? milestones,
+    DateTime? startDate,
+    DateTime? endDate,
+    bool clearStartDate = false,
+    bool clearEndDate = false,
   }) {
     return Profession(
       id: id ?? this.id,
@@ -278,46 +245,34 @@ class Profession {
       rentPerAcre: rentPerAcre ?? this.rentPerAcre,
       productionMun: productionMun ?? this.productionMun,
       notes: notes ?? this.notes,
+      imagePaths: imagePaths ?? this.imagePaths,
+      milestones: milestones ?? this.milestones,
+      startDate: clearStartDate ? null : (startDate ?? this.startDate),
+      endDate: clearEndDate ? null : (endDate ?? this.endDate),
     );
   }
 
-  // 🔥 حساب کتاب کے getters
+  // 🔥 حسابات (پرانے getters)
 
-  // خالص منافع
   double get netProfit => totalIncome - totalExpense;
-
-  // منافع بخش ہے؟
   bool get isProfitable => netProfit > 0;
+  double get costPerUnit =>
+      totalProduction > 0 ? totalExpense / totalProduction : 0.0;
+  double get profitPerUnit =>
+      totalProduction > 0 ? netProfit / totalProduction : 0.0;
+  double get productionProgress =>
+      targetProduction > 0 ? (totalProduction / targetProduction) * 100 : 0.0;
 
-  // فی اکائی لاگت
-  double get costPerUnit {
-    if (totalProduction > 0) {
-      return totalExpense / totalProduction;
-    }
-    return 0.0;
+  /// ✨ سیزن کی اصل مدت (اگر start/end موجود ہوں تو)
+  int get actualDurationDays {
+    final start = startDate ?? createdAt;
+    final end = endDate ?? updatedAt;
+    return end.difference(start).inDays;
   }
 
-  // فی اکائی منافع
-  double get profitPerUnit {
-    if (totalProduction > 0) {
-      return netProfit / totalProduction;
-    }
-    return 0.0;
-  }
-
-  // ہدف کا فیصد
-  double get productionProgress {
-    if (targetProduction > 0) {
-      return (totalProduction / targetProduction) * 100;
-    }
-    return 0.0;
-  }
-
-  // 🔥 پیشے کی قسم کے مطابق ڈسپلے نام
   String get displayUnit {
     switch (categoryType) {
       case ProfessionCategory.agriculture:
-        // اگر "unit" ہے تو "کلو" دکھائیں، ورنہ جو محفوظ ہے وہی دکھائیں
         return productionUnit == 'unit' ? 'کلو' : productionUnit;
       case ProfessionCategory.manufacturing:
         return productionUnit == 'unit' ? 'ٹکڑا' : productionUnit;
@@ -340,7 +295,6 @@ class Profession {
     }
   }
 
-  // 🔥 پیشے کی قسم کے مطابق اصطلاحات
   Map<String, String> get terminology {
     switch (categoryType) {
       case ProfessionCategory.agriculture:
@@ -349,14 +303,6 @@ class Profession {
           'unit': productionUnit == 'unit' ? 'کلو' : productionUnit,
           'cost_per_unit': 'فی کلو لاگت',
           'season': 'سیزن',
-          'target': 'ہدف',
-        };
-      case ProfessionCategory.manufacturing:
-        return {
-          'production': 'تیاری',
-          'unit': 'ٹکڑا',
-          'cost_per_unit': 'فی یونٹ لاگت',
-          'season': 'مہینہ',
           'target': 'ہدف',
         };
       default:
@@ -370,36 +316,48 @@ class Profession {
     }
   }
 
-  // 🔥 کارکردگی اسکور (0-100)
   double get performanceScore {
     double score = 0.0;
-
-    // 1. منافع کی شرح (40 پوائنٹس)
     if (totalIncome > 0) {
       final profitMargin = (netProfit / totalIncome) * 100;
       if (profitMargin > 0) {
         score += (profitMargin.clamp(0, 50) / 50) * 40;
       }
     }
-
-    // 2. لاگت کنٹرول (30 پوائنٹس)
     if (benchmarkCostPerUnit > 0 && costPerUnit > 0) {
       final costRatio = benchmarkCostPerUnit / costPerUnit;
       score += costRatio.clamp(0, 2) * 15;
     }
-
-    // 3. پیداوار کا ہدف (30 پوائنٹس)
     if (targetProduction > 0 && totalProduction > 0) {
       final productionRatio = totalProduction / targetProduction;
       score += productionRatio.clamp(0, 1.5) * 30;
     } else if (totalProduction > 0) {
-      score += 15; // پیداوار ہے مگر ہدف نہیں
+      score += 15;
     }
-
     return score.clamp(0, 100);
   }
 
-  // 🔥 پیشے کی قسم کا نام
+  ProfessionHealth get healthStatus {
+    final score = performanceScore;
+    if (score >= 80) return ProfessionHealth.excellent;
+    if (score >= 60) return ProfessionHealth.good;
+    if (score >= 40) return ProfessionHealth.fair;
+    return ProfessionHealth.poor;
+  }
+
+  Color get healthColor {
+    switch (healthStatus) {
+      case ProfessionHealth.excellent:
+        return Colors.green;
+      case ProfessionHealth.good:
+        return Colors.greenAccent;
+      case ProfessionHealth.fair:
+        return Colors.orange;
+      case ProfessionHealth.poor:
+        return Colors.red;
+    }
+  }
+
   String categoryName(AppLocalizations l10n) {
     switch (categoryType) {
       case ProfessionCategory.agriculture:
@@ -425,43 +383,12 @@ class Profession {
     }
   }
 
-  // 🔥 سیزن کا خلاصہ
   String getSeasonSummary(AppLocalizations l10n) {
     if (season.isEmpty) return '';
-
     return '${l10n.seasonYear}: $season\n'
         '${l10n.costPerUnit}: ${costPerUnit.toStringAsFixed(2)}\n'
         '${l10n.profit}: ${netProfit.toStringAsFixed(0)}';
   }
-
-  // 🔥 پیشے کی صحت کی کیفیت
-  ProfessionHealth get healthStatus {
-    final score = performanceScore;
-    if (score >= 80) return ProfessionHealth.excellent;
-    if (score >= 60) return ProfessionHealth.good;
-    if (score >= 40) return ProfessionHealth.fair;
-    return ProfessionHealth.poor;
-  }
-
-  // 🔥 رنگ صحت کے لحاظ سے
-  Color get healthColor {
-    switch (healthStatus) {
-      case ProfessionHealth.excellent:
-        return Colors.green;
-      case ProfessionHealth.good:
-        return Colors.greenAccent;
-      case ProfessionHealth.fair:
-        return Colors.orange;
-      case ProfessionHealth.poor:
-        return Colors.red;
-    }
-  }
 }
 
-// پیشے کی صحت کی درجہ بندی
-enum ProfessionHealth {
-  excellent, // بہترین
-  good, // اچھا
-  fair, // مناسب
-  poor, // خراب
-}
+enum ProfessionHealth { excellent, good, fair, poor }

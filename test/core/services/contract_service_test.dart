@@ -4,6 +4,7 @@ import 'package:account_app/core/models/contract_model.dart';
 import 'package:account_app/core/models/transaction_model.dart';
 import 'package:account_app/core/services/contract_service.dart';
 import 'package:account_app/core/services/database_service.dart';
+import 'package:account_app/core/utils/account_balance_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
@@ -143,8 +144,19 @@ void main() {
       note: 'Final collection',
       databaseService: databaseService,
     );
-    expect(databaseService.transactions.single.contractId, contract.id);
-    expect(databaseService.transactions.single.contractName, contract.title);
+    final savedContract =
+        contractService.contracts.singleWhere((item) => item.id == contract.id);
+    final paymentTransaction = databaseService.getTransaction(
+      'contract_${contract.id}_${savedContract.payments.single.id}',
+    );
+    expect(paymentTransaction?.contractId, contract.id);
+    expect(paymentTransaction?.contractName, contract.title);
+    expect(
+      databaseService
+          .getTransaction('contract_charge_${contract.id}')
+          ?.pendingAmount,
+      7500,
+    );
 
     final updatedContract =
         contractService.contracts.singleWhere((item) => item.id == contract.id);
@@ -229,6 +241,134 @@ void main() {
         databaseService: _NoopDatabaseService(),
       ),
       throwsA(isA<StateError>()),
+    );
+  });
+
+  test(
+      'records, edits, and deletes an advance in the contract and party ledger',
+      () async {
+    final now = DateTime(2026, 11, 20);
+    final databaseService = _NoopDatabaseService();
+    final contract = ContractModel(
+      id: 'contract-with-advance',
+      partyId: 'customer',
+      partyName: 'Customer',
+      title: 'Painting',
+      totalAmount: 1000,
+      advanceAmount: 200,
+      startDate: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await contractService.addContract(
+      contract,
+      databaseService: databaseService,
+    );
+
+    final saved =
+        contractService.contracts.singleWhere((item) => item.id == contract.id);
+    expect(saved.totalPaid, 200);
+    expect(saved.remainingBalance, 800);
+    expect(saved.payments.single.id, 'advance_${contract.id}');
+    expect(
+      AccountBalanceUtils.ledgerBalance(databaseService.transactions),
+      800,
+    );
+    expect(
+      databaseService.transactions.map((transaction) => transaction.id),
+      containsAll([
+        'contract_charge_${contract.id}',
+        'contract_${contract.id}_advance_${contract.id}',
+      ]),
+    );
+    final editedDate = now.add(const Duration(days: 1));
+    await contractService.editClientPayment(
+      contractId: contract.id,
+      paymentId: saved.payments.single.id,
+      amount: 300,
+      note: 'Updated advance',
+      databaseService: databaseService,
+      date: editedDate,
+      paymentMethod: 'bank_transfer',
+    );
+    final edited =
+        contractService.contracts.singleWhere((item) => item.id == contract.id);
+    final advanceTransaction = databaseService.getTransaction(
+      'contract_${contract.id}_advance_${contract.id}',
+    );
+    expect(edited.advanceAmount, 300);
+    expect(edited.totalPaid, 300);
+    expect(edited.payments.single.date, editedDate);
+    expect(advanceTransaction?.paymentMethod, 'bank_transfer');
+    expect(advanceTransaction?.date, editedDate);
+
+    await contractService.deleteClientPayment(
+      contractId: contract.id,
+      paymentId: edited.payments.single.id,
+      databaseService: databaseService,
+    );
+    final deleted =
+        contractService.contracts.singleWhere((item) => item.id == contract.id);
+    expect(deleted.advanceAmount, 0);
+    expect(deleted.totalPaid, 0);
+    expect(
+      databaseService.getTransaction(
+        'contract_${contract.id}_advance_${contract.id}',
+      ),
+      isNull,
+    );
+  });
+
+  test('open amount contract accepts a recorded advance without an estimate',
+      () async {
+    final now = DateTime(2026, 11, 20);
+    final databaseService = _NoopDatabaseService();
+    final contract = ContractModel(
+      id: 'open-contract-with-advance',
+      partyId: 'customer',
+      partyName: 'Customer',
+      title: 'Repair',
+      totalAmount: 0,
+      isOpenAmount: true,
+      advanceAmount: 250,
+      startDate: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await contractService.addContract(
+      contract,
+      databaseService: databaseService,
+    );
+
+    final saved =
+        contractService.contracts.singleWhere((item) => item.id == contract.id);
+    expect(saved.totalPaid, 250);
+    expect(saved.remainingBalance, 0);
+    expect(databaseService.transactions, hasLength(1));
+    expect(databaseService.transactions.single.id,
+        'contract_${contract.id}_advance_${contract.id}');
+  });
+
+  test('fixed amount contracts reject advances greater than the contract',
+      () async {
+    final now = DateTime(2026, 11, 20);
+    await expectLater(
+      contractService.addContract(
+        ContractModel(
+          id: 'invalid-advance-contract',
+          partyId: 'customer',
+          partyName: 'Customer',
+          title: 'Repair',
+          totalAmount: 100,
+          advanceAmount: 101,
+          startDate: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ),
+      throwsA(isA<ArgumentError>()),
     );
   });
 
@@ -319,6 +459,105 @@ void main() {
       isFalse,
     );
   });
+
+  test('open amount contract allows payments without cap and finalizes safely',
+      () async {
+    final now = DateTime(2026, 11, 20);
+    final openContract = ContractModel(
+      id: 'open-workshop-job',
+      partyId: 'customer',
+      partyName: 'Workshop Client',
+      title: 'Gate Welding',
+      totalAmount: 0,
+      isOpenAmount: true,
+      startDate: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await contractService.addContract(openContract);
+
+    expect(openContract.remainingBalance, 0.0);
+
+    final databaseService = _NoopDatabaseService();
+    await contractService.addClientPayment(
+      contractId: openContract.id,
+      amount: 1500,
+      note: 'Advance',
+      databaseService: databaseService,
+    );
+    await contractService.addClientPayment(
+      contractId: openContract.id,
+      amount: 2500,
+      note: 'Extra work',
+      databaseService: databaseService,
+    );
+
+    var saved = contractService.contracts
+        .singleWhere((item) => item.id == openContract.id);
+    expect(saved.totalPaid, 4000);
+    expect(saved.remainingBalance, 0.0);
+
+    await contractService.editClientPayment(
+      contractId: openContract.id,
+      paymentId: saved.payments.first.id,
+      amount: 2000,
+      note: 'Updated advance',
+      databaseService: databaseService,
+    );
+
+    saved = contractService.contracts
+        .singleWhere((item) => item.id == openContract.id);
+    expect(saved.totalPaid, 4500);
+
+    // Finalizing below already paid amount must fail when locking as fixed.
+    await expectLater(
+      contractService.updateContract(
+        saved.copyWith(totalAmount: 4000, isOpenAmount: false),
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    // Finalizing at or above totalPaid succeeds and enforces fixed cap afterwards.
+    await contractService.updateContract(
+      saved.copyWith(totalAmount: 5500, isOpenAmount: false),
+    );
+    saved = contractService.contracts
+        .singleWhere((item) => item.id == openContract.id);
+    expect(saved.isOpenAmount, isFalse);
+    expect(saved.remainingBalance, 1000);
+
+    await expectLater(
+      contractService.addClientPayment(
+        contractId: openContract.id,
+        amount: 1200,
+        note: 'Too much',
+        databaseService: databaseService,
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('ContractModel.fromMap defaults isOpenAmount to false and round-trips',
+      () {
+    final now = DateTime(2026, 11, 20);
+    final legacy = ContractModel.fromMap({
+      'id': 'legacy-1',
+      'partyId': 'p1',
+      'partyName': 'Ali',
+      'title': 'Legacy Contract',
+      'totalAmount': 5000,
+      'startDate': now.toIso8601String(),
+      'createdAt': now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+    });
+    expect(legacy.isOpenAmount, isFalse);
+
+    final open = legacy.copyWith(isOpenAmount: true, totalAmount: 0);
+    final roundTrip = ContractModel.fromMap(open.toMap());
+    expect(roundTrip.isOpenAmount, isTrue);
+    expect(roundTrip.totalAmount, 0);
+    expect(roundTrip.remainingBalance, 0);
+  });
 }
 
 class _NoopDatabaseService implements DatabaseService {
@@ -338,9 +577,23 @@ class _NoopDatabaseService implements DatabaseService {
   }
 
   @override
+  Transaction? getTransaction(String id) {
+    for (final item in _transactions) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  @override
   Future<bool> updateTransaction(Transaction transaction) async {
     final index = _transactions.indexWhere((item) => item.id == transaction.id);
     if (index >= 0) _transactions[index] = transaction;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteTransaction(String id) async {
+    _transactions.removeWhere((item) => item.id == id);
     return true;
   }
 

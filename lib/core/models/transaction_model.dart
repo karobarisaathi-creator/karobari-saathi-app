@@ -12,6 +12,8 @@ class Transaction extends HiveObject {
       '${workerPayrollReferencePrefix}ACCRUAL';
   static const String workerWagePaymentReference =
       '${workerPayrollReferencePrefix}PAYMENT';
+  static const String contractSupplierCreditReferencePrefix =
+      'CONTRACT_SUPPLIER_CREDIT:';
 
   @HiveField(0)
   final String id;

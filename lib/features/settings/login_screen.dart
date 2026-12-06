@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -44,123 +43,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _phoneController.dispose();
     _otpController.dispose();
     super.dispose();
-  }
-
-  void _showTermsDialog(bool isUrdu, String fontFamily) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        backgroundColor: Colors.white,
-        title: Row(children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: AppTheme.slateColor.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child:
-                Icon(PhosphorIcons.shieldCheck(), color: AppTheme.verifiedGold),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: UrduAwareText(
-              isUrdu ? 'شرائط و ضوابط' : 'Terms & Conditions',
-              style: TextStyle(
-                fontFamily: fontFamily,
-                color: AppTheme.darkColor,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-            ),
-          ),
-        ]),
-        content: SingleChildScrollView(
-          child: UrduAwareText.rich(
-            TextSpan(
-              style: TextStyle(
-                fontFamily: fontFamily,
-                color: Colors.grey.shade700,
-                fontSize: 14,
-              ),
-              children: [
-                TextSpan(
-                  text: isUrdu
-                      ? 'اس ایپ کو استعمال کرکے، آپ درج ذیل شرائط سے اتفاق کرتے ہیں:\n\n'
-                      : 'By using this app, you agree to the following terms:\n\n',
-                ),
-                _buildTermPoint(
-                    isUrdu ? 'ڈیٹا کی ذمہ داری: ' : 'Data Responsibility: ',
-                    isUrdu
-                        ? 'آپ اپنے درج کردہ تمام ڈیٹا (آمدنی، اخراجات، لین دین) کی درستگی اور قانونی حیثیت کے مکمل طور پر خود ذمہ دار ہیں۔'
-                        : 'You are solely responsible for the accuracy and legality of all data you enter (income, expenses, transactions).',
-                    isUrdu,
-                    fontFamily),
-                _buildTermPoint(
-                    isUrdu ? 'قانونی مشورہ نہیں: ' : 'Not Legal Advice: ',
-                    isUrdu
-                        ? 'یہ ایپ صرف حساب کتاب اور ریکارڈ رکھنے کے لیے ہے۔ اس میں فراہم کردہ کوئی بھی معلومات، رپورٹس یا تجزیہ قانونی، مالی یا ٹیکس سے متعلق مشورہ نہیں ہے۔'
-                        : 'This app is for accounting and record-keeping purposes only. No information, reports, or analysis provided constitutes legal, financial, or tax advice.',
-                    isUrdu,
-                    fontFamily),
-                _buildTermPoint(
-                    isUrdu ? 'ڈیٹا کا نقصان: ' : 'Data Loss: ',
-                    isUrdu
-                        ? 'ہم آپ کے ڈیٹا کی حفاظت کی کوشش کرتے ہیں، لیکن ہم ڈیٹا کے کسی بھی قسم کے نقصان (حذف ہونے، کرپشن) کے ذمہ دار نہیں ہوں گے۔ اپنے ریکارڈ کا باقاعدگی سے بیک اپ بنانا آپ کی ذمہ داری ہے۔'
-                        : 'We strive to protect your data, but we are not liable for any data loss (deletion, corruption). It is your responsibility to maintain regular backups of your records.',
-                    isUrdu,
-                    fontFamily),
-                _buildTermPoint(
-                    isUrdu ? 'استعمال کی حدود: ' : 'Limitation of Use: ',
-                    isUrdu
-                        ? 'اس ایپ کو کسی بھی غیر قانونی سرگرمی کے لیے استعمال نہیں کیا جا سکتا۔ ایپ کے غلط استعمال کی صورت میں آپ کے اکاؤنٹ کو بغیر اطلاع کے معطل کیا جا سکتا ہے۔'
-                        : 'This app may not be used for any illegal activities. Your account may be suspended without notice for misuse of the app.',
-                    isUrdu,
-                    fontFamily),
-                TextSpan(
-                  text: isUrdu
-                      ? '\nایپ کا استعمال جاری رکھ کر آپ ان تمام شرائط کو قبول کرتے ہیں۔'
-                      : '\nBy continuing to use the app, you accept all these terms.',
-                  style: TextStyle(
-                    color: AppTheme.darkColor,
-                    fontFamily: fontFamily,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          AppButton(
-            text: isUrdu ? 'قبول ہے' : 'Accept',
-            onPressed: () => Navigator.of(context).pop(),
-            color: AppTheme.verifiedGold,
-            size: AppButtonSize.small,
-          ),
-        ],
-      ),
-    );
-  }
-
-  InlineSpan _buildTermPoint(
-      String title, String description, bool isUrdu, String fontFamily) {
-    return TextSpan(
-      children: [
-        TextSpan(
-          text: '\n• $title',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppTheme.darkColor,
-            fontFamily: fontFamily,
-          ),
-        ),
-        TextSpan(
-          text: description,
-          style: TextStyle(fontFamily: fontFamily),
-        ),
-      ],
-    );
   }
 
   @override
@@ -522,43 +404,6 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: AppTheme.verifiedGold,
                           ),
 
-                          const SizedBox(height: 18),
-
-                          Center(
-                            child: UrduAwareText.rich(
-                              TextSpan(
-                                style: TextStyle(
-                                  color: AppTheme.darkColor
-                                      .withValues(alpha: 0.55),
-                                  fontSize: 11.5,
-                                  fontFamily: fontFamily,
-                                ),
-                                children: [
-                                  TextSpan(
-                                    text: isUrdu
-                                        ? 'جاری رکھنے پر آپ '
-                                        : 'By continuing, you agree to our ',
-                                  ),
-                                  TextSpan(
-                                    text: isUrdu
-                                        ? 'شرائط و ضوابط'
-                                        : 'Terms & Conditions',
-                                    style: const TextStyle(
-                                      color: AppTheme.slateColor,
-                                      fontWeight: FontWeight.bold,
-                                      decoration: TextDecoration.underline,
-                                    ),
-                                    recognizer: TapGestureRecognizer()
-                                      ..onTap = () =>
-                                          _showTermsDialog(isUrdu, fontFamily),
-                                  ),
-                                  TextSpan(
-                                      text: isUrdu ? ' سے متفق ہیں۔' : '.'),
-                                ],
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
                         ],
                       ),
                     ),

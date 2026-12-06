@@ -92,8 +92,9 @@ class AccountBalanceUtils {
     final isIncome = transaction.type == 'income';
     final subtotal =
         transaction.subtotal > 0 ? transaction.subtotal : transaction.amount;
-    final netTotal =
-        (subtotal - transaction.discountAmount).clamp(0, subtotal).toDouble();
+    final netTotal = subtotal <= 0
+        ? 0.0
+        : (subtotal - transaction.discountAmount).clamp(0, subtotal).toDouble();
 
     if (transaction.category == partySettlementCategory) {
       final settlementAmount = transaction.amount > 0

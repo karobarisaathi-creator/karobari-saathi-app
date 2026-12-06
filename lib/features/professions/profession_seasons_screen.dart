@@ -9,19 +9,23 @@ import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/models/profession_model.dart';
 import 'package:account_app/core/models/transaction_model.dart'
-    as transaction_model;
+as transaction_model;
+import 'package:account_app/core/models/contract_model.dart';
+import 'package:account_app/core/services/contract_service.dart';
+import 'package:account_app/features/contracts/contract_detail_screen.dart';
 import 'package:account_app/core/config/professions_config.dart';
 import 'categories_management_screen.dart';
 import 'season_comparison_screen.dart';
 import 'complete_season_screen.dart';
+import 'add_project_transaction_screen.dart';
 import 'package:account_app/core/theme/app_theme.dart';
-import 'package:account_app/core/widgets/app_button.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/widgets/screen_app_bar.dart';
+import 'package:account_app/core/widgets/search_sort_bar.dart';
 import 'package:account_app/core/utils/receipt_dialog_helper.dart';
-import 'package:account_app/features/professions/add_project_transaction_screen.dart';
 import 'package:account_app/core/utils/formatters.dart';
-import 'package:uuid/uuid.dart';
+
+enum SeasonSortBy { date, name, profit }
 
 class ProfessionSeasonsScreen extends StatefulWidget {
   final Profession masterProfession;
@@ -33,20 +37,39 @@ class ProfessionSeasonsScreen extends StatefulWidget {
       _ProfessionSeasonsScreenState();
 }
 
-class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
-  List<String> _incomeCategories = ['تنخواہ', 'فری لانس', 'کاروبار', 'دیگر'];
-  List<String> _expenseCategories = [
-    'کرایہ',
-    'بجلی',
-    'پانی',
-    'ٹرانسپورٹ',
-    'دیگر'
-  ];
-  String? _expandedSeasonId;
+class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  final TextEditingController _searchController = TextEditingController();
+  final Set<String> _expandedSeasonIds = {};
+  String _searchQuery = '';
+  bool _showSearch = false;
+  bool _sortAscending = false;
+  SeasonSortBy _sortBy = SeasonSortBy.date;
+
+  int _compareSeasons(Profession a, Profession b) {
+    int cmp = 0;
+    switch (_sortBy) {
+      case SeasonSortBy.date:
+        cmp = a.createdAt.compareTo(b.createdAt);
+        break;
+      case SeasonSortBy.name:
+        final nameA = a.season.isNotEmpty ? a.season : a.name;
+        final nameB = b.season.isNotEmpty ? b.season : b.name;
+        cmp = nameA.toLowerCase().compareTo(nameB.toLowerCase());
+        break;
+      case SeasonSortBy.profit:
+        final profitA = a.totalIncome - a.totalExpense;
+        final profitB = b.totalIncome - b.totalExpense;
+        cmp = profitA.compareTo(profitB);
+        break;
+    }
+    return _sortAscending ? cmp : -cmp;
+  }
 
   bool get _isAgriculture =>
       ProfessionsConfig.categoryTypeFor(widget.masterProfession) ==
-      ProfessionCategory.agriculture;
+          ProfessionCategory.agriculture;
 
   String _workNoun(bool isUrdu, {bool plural = false}) {
     if (_isAgriculture) {
@@ -62,47 +85,22 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
   @override
   void initState() {
     super.initState();
-    _parseCategories();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
-  void _parseCategories() {
-    if (widget.masterProfession.categories.isNotEmpty) {
-      final cleanCategories = widget.masterProfession.categories
-          .map((c) {
-            if (c.startsWith('INC:')) return c.substring(4);
-            if (c.startsWith('EXP:')) return c.substring(4);
-            return c;
-          })
-          .toSet()
-          .toList();
-
-      setState(() {
-        _expenseCategories = cleanCategories;
-        _incomeCategories = cleanCategories;
-      });
-    }
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _searchController.dispose();
+    super.dispose();
   }
 
-  String _getProfitLabel(double income, double netProfit, bool isUrdu) {
-    if (income == 0 && netProfit <= 0) {
-      return isUrdu ? 'آمدنی درج نہیں' : 'No Income';
-    }
-    if (netProfit > 0) {
-      return isUrdu ? 'بچت' : 'Savings';
-    }
-    return isUrdu ? 'خسارہ' : 'Loss';
-  }
-
-  Color _getProfitColor(double income, double netProfit) {
-    if (income == 0 && netProfit <= 0) {
-      return Colors.grey.shade700;
-    }
-    if (netProfit > 0) {
-      return AppTheme.incomeColor;
-    }
-    return AppTheme.expenseColor;
-  }
-
+  // ═══════════════════════════════════════════════════════════
+  // BUILD
+  // ═══════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
     final languageService = Provider.of<LanguageService>(context);
@@ -116,335 +114,107 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
         isUrdu: isUrdu,
         actions: [
           IconButton(
+            icon: Icon(_showSearch
+                ? PhosphorIcons.x()
+                : PhosphorIcons.magnifyingGlass()),
+            tooltip: isUrdu ? 'تلاش' : 'Search',
+            onPressed: () {
+              setState(() {
+                _showSearch = !_showSearch;
+                if (!_showSearch) {
+                  _searchController.clear();
+                  _searchQuery = '';
+                }
+              });
+            },
+          ),
+          IconButton(
             icon: Icon(PhosphorIcons.gear()),
             onPressed: () => _navigateToCategoriesScreen(context, isUrdu),
             tooltip: isUrdu ? 'زمرے مینج کریں' : 'Manage Categories',
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
         ],
       ),
       body: Consumer<DatabaseService>(
-        builder: (context, databaseService, child) {
-          final seasons =
-              databaseService.getSeasons(widget.masterProfession.id);
-          final activeSeason =
-              seasons.where((s) => s.isActive ?? true).toList().isNotEmpty
-                  ? seasons.firstWhere((s) => s.isActive ?? true)
-                  : null;
-          final completedSeasons =
-              seasons.where((s) => !(s.isActive ?? true)).toList();
+        builder: (context, dbService, _) {
+          final allSeasons =
+          dbService.getSeasons(widget.masterProfession.id);
+          final linkedContracts =
+              Provider.of<ContractService>(context).contracts.where((contract) {
+            final professionId = contract.professionId;
+            if (professionId == null) return false;
+            if (professionId == widget.masterProfession.id) return true;
+            return dbService.getProfession(professionId)?.parentId ==
+                widget.masterProfession.id;
+          }).toList()
+                ..sort((first, second) =>
+                    second.createdAt.compareTo(first.createdAt));
 
-          completedSeasons.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+          // فلٹر (سرچ)
+          final filteredSeasons = _searchQuery.isEmpty
+              ? allSeasons
+              : allSeasons.where((s) {
+            final displayName = s.season.isNotEmpty
+                ? s.season
+                : (s.cropType.isNotEmpty ? s.cropType : s.name);
+            return displayName
+                .toLowerCase()
+                .contains(_searchQuery.toLowerCase());
+          }).toList();
 
-          final double headerIncome = activeSeason?.totalIncome ?? 0;
-          final double headerExpense = activeSeason?.totalExpense ?? 0;
-          final netProfit = headerIncome - headerExpense;
+          // ایکٹو / مکمل الگ
+          final activeSeasons = filteredSeasons
+              .where((s) => s.isActive ?? true)
+              .toList()
+            ..sort(_compareSeasons);
+
+          final completedSeasons = filteredSeasons
+              .where((s) => !(s.isActive ?? true))
+              .toList()
+            ..sort(_compareSeasons);
+
+          // مجموعی اعدادوشمار (ایکٹو سیزنز)
+          double totalIncome = 0;
+          double totalExpense = 0;
+          for (final s in activeSeasons) {
+            totalIncome += s.totalIncome;
+            totalExpense += s.totalExpense;
+          }
+          final netProfit = totalIncome - totalExpense;
 
           return Column(
             children: [
-              _buildSlateStatsCard(context, headerIncome, headerExpense,
-                  netProfit, isUrdu, fontFamily),
+              _buildSlateStatsCard(
+                context,
+                totalIncome,
+                totalExpense,
+                netProfit,
+                activeSeasons.length,
+                isUrdu,
+                fontFamily,
+              ),
+              if (linkedContracts.isNotEmpty)
+                _buildLinkedContracts(
+                  linkedContracts,
+                  isUrdu,
+                  fontFamily,
+                ),
+              _buildTabToggle(
+                isUrdu,
+                fontFamily,
+                activeSeasons.length,
+                completedSeasons.length,
+              ),
+              if (_showSearch) _buildSearchBar(isUrdu, fontFamily),
               Expanded(
-                child: CustomScrollView(
-                  slivers: [
-                    if (activeSeason != null) ...[
-                      SliverToBoxAdapter(
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                                color: const Color(0xFFD1D5DB), width: 1.2),
-                            boxShadow: [
-                              BoxShadow(
-                                color:
-                                    AppTheme.darkColor.withValues(alpha: 0.04),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                child: Column(
-                                  children: [
-                                    // Top Bar: Season Name + Year, Area, Start Date & Running Status
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 10),
-                                      child: Row(
-                                        children: [
-                                          UrduAwareText(
-                                            activeSeason.season.isNotEmpty
-                                                ? activeSeason.season
-                                                : (activeSeason
-                                                        .cropType.isNotEmpty
-                                                    ? "${activeSeason.cropType} ${activeSeason.createdAt.year}"
-                                                    : activeSeason.name),
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 14,
-                                              color: AppTheme.darkColor,
-                                              fontFamily: fontFamily,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 2),
-                                          _buildSeasonPopupMenu(
-                                            context,
-                                            activeSeason,
-                                            isUrdu,
-                                            fontFamily,
-                                            databaseService,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          if (activeSeason.areaAcres > 0) ...[
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 6,
-                                                      vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFEFF6FF),
-                                                borderRadius:
-                                                    BorderRadius.circular(6),
-                                                border: Border.all(
-                                                    color: const Color(
-                                                        0xFFBFDBFE)),
-                                              ),
-                                              child: UrduAwareText(
-                                                '${activeSeason.areaAcres.toStringAsFixed(0)} ${isUrdu ? 'ایکڑ' : 'Acres'}',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      const Color(0xFF1D4ED8),
-                                                  fontFamily: fontFamily,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                          ],
-                                          const Spacer(),
-                                          UrduAwareText(
-                                            DateFormat('dd/MM/yy')
-                                                .format(activeSeason.createdAt),
-                                            style: const TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.grey),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: AppTheme.themeColor
-                                                  .withOpacity(0.1),
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Container(
-                                                  width: 6,
-                                                  height: 6,
-                                                  decoration:
-                                                      const BoxDecoration(
-                                                          color: AppTheme
-                                                              .themeColor,
-                                                          shape:
-                                                              BoxShape.circle),
-                                                ),
-                                                const SizedBox(width: 6),
-                                                UrduAwareText(
-                                                  isUrdu
-                                                      ? 'جاری ہے'
-                                                      : 'Running',
-                                                  style: TextStyle(
-                                                      fontSize: 10,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color:
-                                                          AppTheme.themeColor,
-                                                      fontFamily: fontFamily),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (activeSeason.notes.trim().isNotEmpty)
-                                      _buildSeasonNote(
-                                        context,
-                                        activeSeason,
-                                        isUrdu,
-                                        fontFamily,
-                                      ),
-                                    const Divider(
-                                        height: 1, indent: 12, endIndent: 12),
-                                    // Stats Row: Always visible
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 12),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          _buildSmallStat(
-                                              isUrdu ? 'آمدنی' : 'In',
-                                              activeSeason.totalIncome,
-                                              AppTheme.incomeColor,
-                                              isUrdu,
-                                              fontFamily),
-                                          _buildSmallStat(
-                                              isUrdu ? 'خرچ' : 'Out',
-                                              activeSeason.totalExpense,
-                                              AppTheme.expenseColor,
-                                              isUrdu,
-                                              fontFamily),
-                                          _buildSmallStat(
-                                              _getProfitLabel(
-                                                  activeSeason.totalIncome,
-                                                  activeSeason.netProfit,
-                                                  isUrdu),
-                                              activeSeason.netProfit,
-                                              _getProfitColor(
-                                                  activeSeason.totalIncome,
-                                                  activeSeason.netProfit),
-                                              isUrdu,
-                                              fontFamily),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Divider(height: 1),
-                              _buildTransactionsForSeason(
-                                  context,
-                                  databaseService,
-                                  activeSeason,
-                                  isUrdu,
-                                  fontFamily,
-                                  hideSummary: true),
-                              const SizedBox(height: 4),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ] else ...[
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color:
-                                  AppTheme.themeColor.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                  color: AppTheme.themeColor
-                                      .withValues(alpha: 0.1),
-                                  style: BorderStyle.solid),
-                            ),
-                            child: Column(
-                              children: [
-                                Icon(PhosphorIcons.calendarPlus(),
-                                    size: 48, color: AppTheme.themeColor),
-                                const SizedBox(height: 12),
-                                UrduAwareText(
-                                  isUrdu
-                                      ? 'کوئی جاری ${_workNoun(isUrdu)} نہیں ہے'
-                                      : 'No active ${_workNoun(isUrdu).toLowerCase()} found',
-                                  style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppTheme.darkColor,
-                                      fontFamily: fontFamily),
-                                ),
-                                const SizedBox(height: 8),
-                                UrduAwareText(
-                                  isUrdu
-                                      ? 'نیا ${_workNoun(isUrdu)} شروع کریں تاکہ آپ اپنا حساب الگ رکھ سکیں۔'
-                                      : 'Start a new ${_workNoun(isUrdu).toLowerCase()} to keep your records organized.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      color: AppTheme.textSecondary,
-                                      fontFamily: fontFamily),
-                                ),
-                                const SizedBox(height: 16),
-                                ElevatedButton(
-                                  onPressed: () => _showStartSeasonDialog(
-                                      context, isUrdu, fontFamily),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppTheme.themeColor,
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(12)),
-                                  ),
-                                  child: UrduAwareText(
-                                      isUrdu
-                                          ? 'نیا ${_workNoun(isUrdu)} شروع کریں'
-                                          : 'Start New ${_workNoun(isUrdu)}',
-                                      style: TextStyle(fontFamily: fontFamily)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (completedSeasons.isNotEmpty) ...[
-                      SliverToBoxAdapter(
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: AppTheme.darkColor.withValues(alpha: 0.05),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                                color:
-                                    AppTheme.darkColor.withValues(alpha: 0.1)),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              UrduAwareText(
-                                isUrdu
-                                    ? 'مکمل شدہ ${_workNoun(isUrdu, plural: true)}'
-                                    : 'Completed ${_workNoun(isUrdu, plural: true)}',
-                                style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.darkColor,
-                                    fontFamily: fontFamily),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) {
-                            final season = completedSeasons[index];
-                            return _buildCompactSeasonItem(context, season,
-                                isUrdu, fontFamily, databaseService);
-                          },
-                          childCount: completedSeasons.length,
-                        ),
-                      ),
-                    ],
-                    const SliverPadding(padding: EdgeInsets.only(bottom: 100)),
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildActiveSeasonsList(
+                        context, activeSeasons, isUrdu, fontFamily, dbService),
+                    _buildCompletedSeasonsList(context, completedSeasons,
+                        isUrdu, fontFamily, dbService),
                   ],
                 ),
               ),
@@ -452,28 +222,387 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
           );
         },
       ),
-      floatingActionButton:
-          Consumer<DatabaseService>(builder: (context, db, child) {
-        final activeSeason = db
-            .getSeasons(widget.masterProfession.id)
-            .where((s) => s.isActive ?? true)
-            .firstOrNull;
-        if (activeSeason == null) return const SizedBox.shrink();
+      floatingActionButton: Consumer<DatabaseService>(
+        builder: (context, db, child) {
+          final activeSeasons = db
+              .getSeasons(widget.masterProfession.id)
+              .where((s) => s.isActive ?? true)
+              .toList();
 
-        return FloatingActionButton(
-          heroTag: 'professionSeasonTransaction',
-          onPressed: () => _navigateToAddTransaction(context, activeSeason),
-          backgroundColor: AppTheme.slateColor,
-          shape: const CircleBorder(),
-          tooltip: isUrdu ? 'نیا اندراج' : 'Add Transaction',
-          child: Icon(PhosphorIcons.plus(), color: Colors.white, size: 30),
-        );
-      }),
+          return FloatingActionButton(
+            heroTag: 'professionSeasonTransaction',
+            onPressed: () async {
+              if (activeSeasons.isEmpty) {
+                // کوئی ایکٹو نہیں → نیا سیزن شروع کرنے کا مشورہ
+                _showStartSeasonDialog(context, isUrdu, fontFamily);
+                return;
+              }
+              if (activeSeasons.length > 1) {
+                final selected = await _showSeasonPicker(
+                    context, activeSeasons, isUrdu, fontFamily);
+                if (selected != null && context.mounted) {
+                  _navigateToAddTransaction(context, selected);
+                }
+              } else {
+                _navigateToAddTransaction(context, activeSeasons.first);
+              }
+            },
+            backgroundColor: AppTheme.slateColor,
+            shape: const CircleBorder(),
+            tooltip: isUrdu ? 'نیا اندراج' : 'Add Transaction',
+            child: Icon(PhosphorIcons.plus(), color: Colors.white, size: 28),
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildSlateStatsCard(BuildContext context, double income,
-      double expense, double netProfit, bool isUrdu, String fontFamily) {
+  Widget _buildLinkedContracts(
+    List<ContractModel> contracts,
+    bool isUrdu,
+    String fontFamily,
+  ) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD1D5DB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          UrduAwareText(
+            isUrdu
+                ? 'منسلک ٹھیکے (${contracts.length})'
+                : 'Linked contracts (${contracts.length})',
+            style: TextStyle(
+              fontFamily: fontFamily,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.darkColor,
+            ),
+          ),
+          ...contracts.take(2).map(
+                (contract) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: UrduAwareText(
+                    contract.title,
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: UrduAwareText(
+                    '${contract.partyName} · ${contract.isIncoming ? (isUrdu ? 'ٹھیکہ لیا' : 'Incoming') : (isUrdu ? 'ٹھیکہ دیا' : 'Outgoing')}',
+                    style: TextStyle(fontFamily: fontFamily, fontSize: 11),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          ContractDetailScreen(contractId: contract.id),
+                    ),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // SEARCH BAR
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildSearchBar(bool isUrdu, String fontFamily) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+      child: SearchSortBar(
+        controller: _searchController,
+        onSearchChanged: (v) => setState(() => _searchQuery = v),
+        hintText: isUrdu
+            ? '${_workNoun(isUrdu)} تلاش کریں...'
+            : 'Search ${_workNoun(isUrdu).toLowerCase()}s...',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PopupMenuButton<SeasonSortBy>(
+              icon: Container(
+                height: 40,
+                width: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFD1D5DB)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppTheme.darkColor.withValues(alpha: 0.04),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  _sortBy == SeasonSortBy.date
+                      ? PhosphorIcons.calendar()
+                      : (_sortBy == SeasonSortBy.name
+                          ? PhosphorIcons.textAa()
+                          : PhosphorIcons.trendUp()),
+                  color: AppTheme.themeColor,
+                  size: 18,
+                ),
+              ),
+              tooltip: isUrdu ? 'ترتیب کی بنیاد' : 'Sort By',
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              onSelected: (mode) => setState(() => _sortBy = mode),
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: SeasonSortBy.date,
+                  child: Row(
+                    children: [
+                      Icon(PhosphorIcons.calendar(),
+                          size: 16, color: AppTheme.themeColor),
+                      const SizedBox(width: 8),
+                      UrduAwareText(
+                        isUrdu ? 'تاریخ (تخلیق)' : 'Date Created',
+                        style: TextStyle(fontFamily: fontFamily, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: SeasonSortBy.name,
+                  child: Row(
+                    children: [
+                      Icon(PhosphorIcons.textAa(),
+                          size: 16, color: AppTheme.themeColor),
+                      const SizedBox(width: 8),
+                      UrduAwareText(
+                        isUrdu ? 'نام' : 'Name',
+                        style: TextStyle(fontFamily: fontFamily, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: SeasonSortBy.profit,
+                  child: Row(
+                    children: [
+                      Icon(PhosphorIcons.trendUp(),
+                          size: 16, color: AppTheme.incomeColor),
+                      const SizedBox(width: 8),
+                      UrduAwareText(
+                        isUrdu ? 'منافع' : 'Profit',
+                        style: TextStyle(fontFamily: fontFamily, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () => setState(() => _sortAscending = !_sortAscending),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                height: 40,
+                width: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFD1D5DB)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppTheme.darkColor.withValues(alpha: 0.04),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  _sortAscending
+                      ? PhosphorIcons.sortAscending()
+                      : PhosphorIcons.sortDescending(),
+                  color: AppTheme.themeColor,
+                  size: 18,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // TAB TOGGLE
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildTabToggle(
+      bool isUrdu, String fontFamily, int activeCount, int completedCount) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: AppTheme.slateColor,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            // Tab 0: جاری
+            Expanded(
+              child: GestureDetector(
+                onTap: () => _tabController.animateTo(0),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    color: _tabController.index == 0
+                        ? Colors.white
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: _tabController.index == 0
+                        ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      )
+                    ]
+                        : [],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      UrduAwareText(
+                        isUrdu ? 'جاری' : 'Active',
+                        style: TextStyle(
+                          fontFamily: fontFamily,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: _tabController.index == 0
+                              ? AppTheme.slateColor
+                              : Colors.white,
+                        ),
+                      ),
+                      if (activeCount > 0) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: _tabController.index == 0
+                                ? AppTheme.slateColor.withValues(alpha: 0.15)
+                                : Colors.white.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$activeCount',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: null,
+                              color: _tabController.index == 0
+                                  ? AppTheme.slateColor
+                                  : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            // Tab 1: مکمل
+            Expanded(
+              child: GestureDetector(
+                onTap: () => _tabController.animateTo(1),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    color: _tabController.index == 1
+                        ? Colors.white
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: _tabController.index == 1
+                        ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      )
+                    ]
+                        : [],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      UrduAwareText(
+                        isUrdu ? 'مکمل' : 'Completed',
+                        style: TextStyle(
+                          fontFamily: fontFamily,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: _tabController.index == 1
+                              ? AppTheme.incomeColor
+                              : Colors.white,
+                        ),
+                      ),
+                      if (completedCount > 0) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: _tabController.index == 1
+                                ? AppTheme.incomeColor.withValues(alpha: 0.15)
+                                : Colors.white.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$completedCount',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: null,
+                              color: _tabController.index == 1
+                                  ? AppTheme.incomeColor
+                                  : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // SLATE STATS CARD (aggregated)
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildSlateStatsCard(
+      BuildContext context,
+      double income,
+      double expense,
+      double netProfit,
+      int activeCount,
+      bool isUrdu,
+      String fontFamily,
+      ) {
     final netLabel = _getProfitLabel(income, netProfit, isUrdu);
 
     return Container(
@@ -526,33 +655,16 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
           Material(
             color: Colors.transparent,
             child: InkWell(
-              onTap: () {
-                final dbService =
-                    Provider.of<DatabaseService>(context, listen: false);
-                final seasons =
-                    dbService.getSeasons(widget.masterProfession.id);
-                if (seasons.isNotEmpty) {
-                  _openComparison(context, seasons);
-                } else {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => SeasonComparisonScreen(
-                        seasonA: widget.masterProfession,
-                      ),
-                    ),
-                  );
-                }
-              },
+              onTap: () => _openComparison(context),
               borderRadius: BorderRadius.circular(10),
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(10),
                   border:
-                      Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                  Border.all(color: Colors.white.withValues(alpha: 0.2)),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -565,8 +677,8 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
                     const SizedBox(width: 8),
                     UrduAwareText(
                       isUrdu
-                          ? 'تفصیلی سیزن رپورٹ / موازنہ'
-                          : 'Detailed Season Report / Comparison',
+                          ? 'تفصیلی ${_workNoun(isUrdu)} رپورٹ / موازنہ'
+                          : 'Detailed ${_workNoun(isUrdu)} Report / Comparison',
                       style: TextStyle(
                         fontFamily: fontFamily,
                         fontWeight: FontWeight.bold,
@@ -590,79 +702,14 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
     );
   }
 
-  Widget _buildComparisonButton(
-      BuildContext context, bool isUrdu, String fontFamily) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () {
-          final dbService =
-              Provider.of<DatabaseService>(context, listen: false);
-          final seasons = dbService.getSeasons(widget.masterProfession.id);
-          if (seasons.isNotEmpty) {
-            _openComparison(context, seasons);
-          } else {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => SeasonComparisonScreen(
-                  seasonA: widget.masterProfession,
-                ),
-              ),
-            );
-          }
-        },
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.backgroundColor, width: 1.2),
-            boxShadow: [
-              BoxShadow(
-                color: AppTheme.darkColor.withValues(alpha: 0.03),
-                blurRadius: 4,
-                offset: const Offset(0, 1),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                PhosphorIcons.chartLine(),
-                size: 16,
-                color: AppTheme.themeColor,
-              ),
-              const SizedBox(width: 8),
-              UrduAwareText(
-                isUrdu
-                    ? 'تفصیلی سیزن رپورٹ اور موازنہ'
-                    : 'Detailed Season Report & Comparison',
-                style: TextStyle(
-                  color: AppTheme.darkColor,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  fontFamily: fontFamily,
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Icon(
-                Icons.arrow_forward_ios_rounded,
-                size: 12,
-                color: AppTheme.textSecondary,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeaderStatItem(String label, double amount, Color iconColor,
-      String fontFamily, IconData icon,
-      {bool isBold = false}) {
+  Widget _buildHeaderStatItem(
+      String label,
+      double amount,
+      Color iconColor,
+      String fontFamily,
+      IconData icon, {
+        bool isBold = false,
+      }) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
@@ -676,13 +723,13 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: UrduAwareText(
-                "${Formatters.formatAmountWithCurrency(amount)}",
+                Formatters.formatAmountWithCurrency(amount),
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: isBold ? 15 : 14,
                   fontWeight: FontWeight.bold,
                   letterSpacing: -0.4,
-                  fontFamily: '',
+                  fontFamily: null,
                 ),
               ),
             ),
@@ -713,61 +760,147 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
     );
   }
 
-  Widget _buildCompactSeasonItem(BuildContext context, Profession season,
-      bool isUrdu, String fontFamily, DatabaseService db) {
-    final isExpanded = _expandedSeasonId == season.id;
-    final isBaseRecord =
-        season.season == (isUrdu ? 'بنیادی ریکارڈ' : 'Base Record');
+  // ═══════════════════════════════════════════════════════════
+  // ACTIVE SEASONS LIST
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildActiveSeasonsList(
+      BuildContext context,
+      List<Profession> seasons,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    if (seasons.isEmpty) {
+      return _buildEmptyActiveState(context, isUrdu, fontFamily);
+    }
 
-    final df = DateFormat('dd/MM/yy');
-    final start = df.format(season.createdAt);
-    final end = df.format(season.updatedAt);
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 100),
+      itemCount: seasons.length,
+      itemBuilder: (context, index) =>
+          _buildActiveSeasonCard(context, seasons[index], isUrdu, fontFamily, db),
+    );
+  }
 
+  Widget _buildEmptyActiveState(
+      BuildContext context, bool isUrdu, String fontFamily) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: AppTheme.themeColor.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+                color: AppTheme.themeColor.withValues(alpha: 0.15)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(PhosphorIcons.calendarPlus(),
+                  size: 48, color: AppTheme.themeColor),
+              const SizedBox(height: 12),
+              UrduAwareText(
+                isUrdu
+                    ? 'کوئی جاری ${_workNoun(isUrdu)} نہیں ہے'
+                    : 'No active ${_workNoun(isUrdu).toLowerCase()} found',
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.darkColor,
+                    fontFamily: fontFamily),
+              ),
+              const SizedBox(height: 8),
+              UrduAwareText(
+                isUrdu
+                    ? 'نیا ${_workNoun(isUrdu)} شروع کریں تاکہ حساب الگ رکھ سکیں۔'
+                    : 'Start a new ${_workNoun(isUrdu).toLowerCase()} to keep records separate.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.textSecondary,
+                    fontFamily: fontFamily),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () =>
+                    _showStartSeasonDialog(context, isUrdu, fontFamily),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.themeColor,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: Icon(PhosphorIcons.plus(), size: 16),
+                label: UrduAwareText(
+                  isUrdu
+                      ? 'نیا ${_workNoun(isUrdu)} شروع کریں'
+                      : 'Start New ${_workNoun(isUrdu)}',
+                  style: TextStyle(
+                      fontFamily: fontFamily, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveSeasonCard(
+      BuildContext context,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    final isExpanded = _expandedSeasonIds.contains(season.id);
     final profitLabel =
-        _getProfitLabel(season.totalIncome, season.netProfit, isUrdu);
-    final profitColor = _getProfitColor(season.totalIncome, season.netProfit);
+    _getProfitLabel(season.totalIncome, season.netProfit, isUrdu);
+    final profitColor =
+    _getProfitColor(season.totalIncome, season.netProfit);
+    final df = DateFormat('dd/MM/yy');
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-          color: isExpanded
-              ? AppTheme.darkColor.withValues(alpha: 0.08)
-              : AppTheme.darkColor.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-              color: isExpanded
-                  ? AppTheme.themeColor.withOpacity(0.2)
-                  : AppTheme.darkColor.withValues(alpha: 0.1)),
-          boxShadow: isExpanded
-              ? [
-                  BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.02),
-                      blurRadius: 5)
-                ]
-              : []),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFD1D5DB), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.darkColor.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
-            onTap: () {
-              setState(() {
-                _expandedSeasonId = isExpanded ? null : season.id;
-              });
-            },
-            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() {
+              if (isExpanded) {
+                _expandedSeasonIds.remove(season.id);
+              } else {
+                _expandedSeasonIds.add(season.id);
+              }
+            }),
+            borderRadius: BorderRadius.circular(16),
             child: Column(
               children: [
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
                   child: Row(
                     children: [
-                      // Crop / Season Name with Year
                       UrduAwareText(
                         season.season.isNotEmpty
                             ? season.season
                             : (season.cropType.isNotEmpty
-                                ? "${season.cropType} ${season.createdAt.year}"
-                                : season.name),
+                            ? "${season.cropType} ${season.createdAt.year}"
+                            : season.name),
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 14,
@@ -775,18 +908,9 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
                           fontFamily: fontFamily,
                         ),
                       ),
-                      const SizedBox(width: 2),
                       _buildSeasonPopupMenu(
-                        context,
-                        season,
-                        isUrdu,
-                        fontFamily,
-                        db,
-                        isBaseRecord: isBaseRecord,
-                      ),
+                          context, season, isUrdu, fontFamily, db),
                       const SizedBox(width: 6),
-
-                      // Area Badge if available
                       if (season.areaAcres > 0) ...[
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -794,7 +918,8 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
                           decoration: BoxDecoration(
                             color: const Color(0xFFEFF6FF),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                            border:
+                            Border.all(color: const Color(0xFFBFDBFE)),
                           ),
                           child: UrduAwareText(
                             '${season.areaAcres.toStringAsFixed(0)} ${isUrdu ? 'ایکڑ' : 'Acres'}',
@@ -808,16 +933,11 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
                         ),
                         const SizedBox(width: 8),
                       ],
-
                       const Spacer(),
-
-                      // Dates
                       UrduAwareText(
-                        "$start - $end",
+                        df.format(season.createdAt),
                         style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey,
-                        ),
+                            fontSize: 11, color: Colors.grey),
                       ),
                       const SizedBox(width: 6),
                       Icon(
@@ -834,8 +954,8 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
                   _buildSeasonNote(context, season, isUrdu, fontFamily),
                 const Divider(height: 1, indent: 12, endIndent: 12),
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -861,8 +981,190 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
           ),
           if (isExpanded) ...[
             const Divider(height: 1),
-            _buildTransactionsForSeason(context, db, season, isUrdu, fontFamily,
-                hideSummary: true),
+            _buildTransactionsForSeason(
+                context, db, season, isUrdu, fontFamily),
+            const SizedBox(height: 4),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // COMPLETED SEASONS LIST
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildCompletedSeasonsList(
+      BuildContext context,
+      List<Profession> seasons,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    if (seasons.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(PhosphorIcons.archive(),
+                size: 48, color: AppTheme.textSecondary),
+            const SizedBox(height: 12),
+            UrduAwareText(
+              isUrdu
+                  ? 'کوئی مکمل ${_workNoun(isUrdu)} نہیں ہے'
+                  : 'No completed ${_workNoun(isUrdu).toLowerCase()} yet',
+              style: TextStyle(
+                fontFamily: fontFamily,
+                fontSize: 14,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 100),
+      itemCount: seasons.length,
+      itemBuilder: (context, index) => _buildCompletedSeasonCard(
+          context, seasons[index], isUrdu, fontFamily, db),
+    );
+  }
+
+  Widget _buildCompletedSeasonCard(
+      BuildContext context,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    final isExpanded = _expandedSeasonIds.contains(season.id);
+    final df = DateFormat('dd/MM/yy');
+    final start = df.format(season.startDate ?? season.createdAt);
+    final end = df.format(season.endDate ?? season.updatedAt);
+    final profitLabel =
+    _getProfitLabel(season.totalIncome, season.netProfit, isUrdu);
+    final profitColor =
+    _getProfitColor(season.totalIncome, season.netProfit);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: isExpanded
+            ? AppTheme.darkColor.withValues(alpha: 0.08)
+            : AppTheme.darkColor.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+            color: isExpanded
+                ? AppTheme.themeColor.withValues(alpha: 0.2)
+                : AppTheme.darkColor.withValues(alpha: 0.1)),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () => setState(() {
+              if (isExpanded) {
+                _expandedSeasonIds.remove(season.id);
+              } else {
+                _expandedSeasonIds.add(season.id);
+              }
+            }),
+            borderRadius: BorderRadius.circular(12),
+            child: Column(
+              children: [
+                Padding(
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      UrduAwareText(
+                        season.season.isNotEmpty
+                            ? season.season
+                            : (season.cropType.isNotEmpty
+                            ? "${season.cropType} ${season.createdAt.year}"
+                            : season.name),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: AppTheme.darkColor,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                      _buildSeasonPopupMenu(
+                          context, season, isUrdu, fontFamily, db),
+                      const SizedBox(width: 6),
+                      if (season.areaAcres > 0) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(6),
+                            border:
+                            Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: UrduAwareText(
+                            '${season.areaAcres.toStringAsFixed(0)} ${isUrdu ? 'ایکڑ' : 'Acres'}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: const Color(0xFF1D4ED8),
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      const Spacer(),
+                      UrduAwareText(
+                        "$start - $end",
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.grey),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        isExpanded
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        size: 18,
+                        color: Colors.grey,
+                      ),
+                    ],
+                  ),
+                ),
+                if (season.notes.trim().isNotEmpty)
+                  _buildSeasonNote(context, season, isUrdu, fontFamily),
+                const Divider(height: 1, indent: 12, endIndent: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _buildSmallStat(
+                          isUrdu ? 'آمدنی' : 'In',
+                          season.totalIncome,
+                          AppTheme.incomeColor,
+                          isUrdu,
+                          fontFamily),
+                      _buildSmallStat(
+                          isUrdu ? 'خرچ' : 'Out',
+                          season.totalExpense,
+                          AppTheme.expenseColor,
+                          isUrdu,
+                          fontFamily),
+                      _buildSmallStat(profitLabel, season.netProfit,
+                          profitColor, isUrdu, fontFamily),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (isExpanded) ...[
+            const Divider(height: 1),
+            _buildTransactionsForSeason(
+                context, db, season, isUrdu, fontFamily),
             const SizedBox(height: 8),
           ],
         ],
@@ -870,12 +1172,801 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
     );
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // SEASON POPUP MENU
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildSeasonPopupMenu(
+      BuildContext context,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    final isActive = season.isActive ?? true;
+
+    return PopupMenuButton<String>(
+      padding: EdgeInsets.zero,
+      icon: Icon(Icons.more_vert, size: 16, color: Colors.grey.shade600),
+      onSelected: (value) async {
+        switch (value) {
+          case 'edit':
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CompleteSeasonScreen(
+                  season: season,
+                  isEditingDetails: true,
+                ),
+              ),
+            );
+            break;
+          case 'complete':
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CompleteSeasonScreen(season: season),
+              ),
+            );
+            break;
+          case 'reactivate':
+            try {
+              await db.updateProfession(
+                season.copyWith(
+                  isActive: true,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+              if (context.mounted) {
+                AppToast.success(
+                  context,
+                  isUrdu
+                      ? '${_workNoun(isUrdu)} دوبارہ جاری کر دیا'
+                      : '${_workNoun(isUrdu)} reactivated',
+                );
+              }
+            } catch (e) {
+              if (context.mounted) {
+                AppToast.error(
+                  context,
+                  isUrdu
+                      ? 'دوبارہ جاری نہیں ہو سکا'
+                      : 'Could not reactivate',
+                );
+              }
+            }
+            break;
+          case 'duplicate':
+            await _duplicateSeason(context, season, db, isUrdu, fontFamily);
+            break;
+          case 'delete':
+            await _confirmDeleteSeason(context, season, db, isUrdu, fontFamily);
+            break;
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'edit',
+          child: Row(
+            children: [
+              Icon(PhosphorIcons.pencilSimple(),
+                  size: 16, color: AppTheme.themeColor),
+              const SizedBox(width: 8),
+              UrduAwareText(
+                isUrdu ? 'تفصیلات میں ترمیم' : 'Edit details',
+                style: TextStyle(fontFamily: fontFamily, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        if (isActive)
+          PopupMenuItem(
+            value: 'complete',
+            child: Row(
+              children: [
+                Icon(PhosphorIcons.checkCircle(),
+                    size: 16, color: AppTheme.incomeColor),
+                const SizedBox(width: 8),
+                UrduAwareText(
+                  isUrdu ? 'مکمل کریں' : 'Complete',
+                  style: TextStyle(fontFamily: fontFamily, fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else
+          PopupMenuItem(
+            value: 'reactivate',
+            child: Row(
+              children: [
+                Icon(PhosphorIcons.arrowClockwise(),
+                    size: 16, color: AppTheme.themeColor),
+                const SizedBox(width: 8),
+                UrduAwareText(
+                  isUrdu ? 'دوبارہ جاری کریں' : 'Reactivate',
+                  style: TextStyle(fontFamily: fontFamily, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        PopupMenuItem(
+          value: 'duplicate',
+          child: Row(
+            children: [
+              Icon(PhosphorIcons.copy(),
+                  size: 16, color: AppTheme.themeColor),
+              const SizedBox(width: 8),
+              UrduAwareText(
+                isUrdu ? 'نقل بنائیں' : 'Duplicate',
+                style: TextStyle(fontFamily: fontFamily, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'delete',
+          child: Row(
+            children: [
+              Icon(PhosphorIcons.trash(),
+                  size: 16, color: AppTheme.expenseColor),
+              const SizedBox(width: 8),
+              UrduAwareText(
+                isUrdu ? 'حذف کریں' : 'Delete',
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontSize: 13,
+                  color: AppTheme.expenseColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _duplicateSeason(
+      BuildContext context,
+      Profession season,
+      DatabaseService db,
+      bool isUrdu,
+      String fontFamily,
+      ) async {
+    final nameController = TextEditingController(
+      text: '${season.season.isNotEmpty ? season.season : season.name} (Copy)',
+    );
+
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: UrduAwareText(
+          isUrdu ? '${_workNoun(isUrdu)} کی نقل' : 'Duplicate ${_workNoun(isUrdu)}',
+          style:
+          TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
+        ),
+        content: TextField(
+          controller: nameController,
+          autofocus: true,
+          style: TextStyle(fontFamily: fontFamily),
+          decoration: InputDecoration(
+            labelText: isUrdu ? 'نیا نام' : 'New name',
+            labelStyle: TextStyle(fontFamily: fontFamily),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.themeColor),
+            onPressed: () =>
+                Navigator.pop(dialogContext, nameController.text.trim()),
+            child: UrduAwareText(
+              isUrdu ? 'بنائیں' : 'Create',
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 500), () {
+      nameController.dispose();
+    });
+
+    if (newName == null || newName.isEmpty || !context.mounted) return;
+
+    try {
+      final now = DateTime.now();
+      final newSeason = season.copyWith(
+        id: now.microsecondsSinceEpoch.toString(),
+        name: newName,
+        season: newName,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        totalIncome: 0,
+        totalExpense: 0,
+        notes: '',
+      );
+      await db.addProfession(newSeason);
+      if (context.mounted) {
+        AppToast.success(
+          context,
+          isUrdu ? 'نقل بنا دی گئی' : 'Duplicated successfully',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppToast.error(
+          context,
+          isUrdu ? 'نقل نہیں بن سکی' : 'Could not duplicate',
+          subtitle: e.toString(),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteSeason(
+      BuildContext context,
+      Profession season,
+      DatabaseService db,
+      bool isUrdu,
+      String fontFamily,
+      ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: UrduAwareText(
+          isUrdu
+              ? '${_workNoun(isUrdu)} حذف کریں؟'
+              : 'Delete ${_workNoun(isUrdu)}?',
+          style:
+          TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
+        ),
+        content: UrduAwareText(
+          isUrdu
+              ? 'اس ${_workNoun(isUrdu)} سے منسلک تمام لین دین بھی حذف ہو جائیں گے۔ کیا آپ واقعی حذف کرنا چاہتے ہیں؟'
+              : 'All transactions linked to this ${_workNoun(isUrdu).toLowerCase()} will also be removed. Are you sure?',
+          style: TextStyle(fontFamily: fontFamily, height: 1.6),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: UrduAwareText(
+              isUrdu ? 'حذف کریں' : 'Delete',
+              style: const TextStyle(
+                  color: AppTheme.expenseColor, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      await db.deleteProfession(season.id);
+      if (context.mounted) {
+        AppToast.success(
+          context,
+          isUrdu ? 'حذف کر دیا گیا' : 'Deleted',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppToast.error(
+          context,
+          isUrdu ? 'حذف نہیں ہو سکا' : 'Could not delete',
+          subtitle: e.toString(),
+        );
+      }
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // TRANSACTIONS LIST
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildTransactionsForSeason(
+      BuildContext context,
+      DatabaseService db,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      ) {
+    final txs = db
+        .getAllTransactions()
+        .where((t) => t.professionId == season.id)
+        .toList();
+    txs.sort((a, b) => b.date.compareTo(a.date));
+
+    if (txs.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: UrduAwareText(
+            isUrdu ? 'کوئی ٹرانزیکشن نہیں' : 'No transactions',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey,
+              fontFamily: fontFamily,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: EdgeInsets.zero,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: txs.length,
+      itemBuilder: (context, index) {
+        return _buildTransactionItem(
+          context,
+          txs[index],
+          season,
+          isUrdu,
+          fontFamily,
+          isLast: index == txs.length - 1,
+        );
+      },
+    );
+  }
+
+  Widget _buildTransactionItem(
+      BuildContext context,
+      transaction_model.Transaction t,
+      Profession season,
+      bool isUrdu,
+      String fontFamily, {
+        bool isLast = false,
+      }) {
+    final isIncome = t.professionSide == 'income';
+    final db = Provider.of<DatabaseService>(context, listen: false);
+    final account = db.getAccount(t.accountId);
+    final partyName = account?.name;
+
+    String cleanCategory = t.category;
+    if (cleanCategory.startsWith('INC:'))
+      cleanCategory = cleanCategory.substring(4);
+    if (cleanCategory.startsWith('EXP:'))
+      cleanCategory = cleanCategory.substring(4);
+    if (cleanCategory == 'income' || cleanCategory == 'expense')
+      cleanCategory = '';
+
+    final String primaryTitle = (partyName != null && partyName.isNotEmpty)
+        ? partyName
+        : (cleanCategory.isNotEmpty ? cleanCategory : t.category);
+
+    final bool hasCustomNote =
+        t.voiceNote != null && t.voiceNote!.trim().isNotEmpty;
+    final bool isPending = t.pendingAmount > 0.01;
+
+    return Column(
+      children: [
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: () => ReceiptDialogHelper.showReceiptDialog(
+              context,
+              transaction: t,
+              isLocalTransaction: true,
+            ),
+            onLongPress: () => _showTransactionOptions(
+                context, t, season, isUrdu, fontFamily, db),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: UrduAwareText(
+                                t.description.isNotEmpty
+                                    ? t.description
+                                    : primaryTitle,
+                                style: TextStyle(
+                                  fontFamily: fontFamily,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: AppTheme.darkColor,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (isPending) ...[
+                              const SizedBox(width: 4),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 5, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.expenseColor
+                                      .withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  isUrdu ? 'ادھار' : 'Credit',
+                                  style: TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppTheme.expenseColor,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              UrduAwareText(
+                                DateFormat('dd MMM').format(t.date),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                              if (partyName != null &&
+                                  partyName.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  width: 3,
+                                  height: 3,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.grey,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                UrduAwareText(
+                                  partyName,
+                                  style: TextStyle(
+                                    color: AppTheme.themeColor,
+                                    fontSize: 11,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ],
+                              if (cleanCategory.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  width: 3,
+                                  height: 3,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.grey,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                UrduAwareText(
+                                  cleanCategory,
+                                  style: TextStyle(
+                                    color: AppTheme.purpleColor,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ],
+                              if (hasCustomNote) ...[
+                                const SizedBox(width: 6),
+                                const Icon(Icons.link_rounded,
+                                    size: 11, color: AppTheme.themeColor),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isIncome
+                            ? PhosphorIcons.arrowDownLeft()
+                            : PhosphorIcons.arrowUpRight(),
+                        color: isIncome
+                            ? AppTheme.incomeColor
+                            : AppTheme.expenseColor,
+                        size: 12,
+                      ),
+                      const SizedBox(width: 3),
+                      UrduAwareText(
+                        Formatters.formatAmountWithCurrency(t.amount),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: isIncome
+                              ? AppTheme.incomeColor
+                              : AppTheme.expenseColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (!isLast)
+          const Divider(height: 1, indent: 12, endIndent: 12, thickness: 0.5),
+      ],
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // TRANSACTION OPTIONS (Edit / Note / Delete)
+  // ═══════════════════════════════════════════════════════════
+  void _showTransactionOptions(
+      BuildContext context,
+      transaction_model.Transaction tx,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: Icon(PhosphorIcons.pencilSimple(),
+                    color: AppTheme.themeColor),
+                title: UrduAwareText(
+                  isUrdu ? 'ترمیم کریں' : 'Edit',
+                  style: TextStyle(
+                      fontFamily: fontFamily, fontWeight: FontWeight.bold),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AddProjectTransactionScreen(
+                        profession: season,
+                        transactionToEdit: tx,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: Icon(PhosphorIcons.notePencil(),
+                    color: AppTheme.themeColor),
+                title: UrduAwareText(
+                  isUrdu ? 'نوٹ شامل کریں' : 'Add note',
+                  style: TextStyle(
+                      fontFamily: fontFamily, fontWeight: FontWeight.bold),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _showTransactionNoteInputDialog(
+                      context, tx, season, isUrdu, fontFamily, db);
+                },
+              ),
+              ListTile(
+                leading: Icon(PhosphorIcons.trash(),
+                    color: AppTheme.expenseColor),
+                title: UrduAwareText(
+                  isUrdu ? 'حذف کریں' : 'Delete',
+                  style: TextStyle(
+                    fontFamily: fontFamily,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.expenseColor,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _showDeleteTransactionDialog(
+                      context, tx, isUrdu, fontFamily, db);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showTransactionNoteInputDialog(
+      BuildContext context,
+      transaction_model.Transaction tx,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    final initialNote = (tx.voiceNote != null && tx.voiceNote != 'LINKED')
+        ? tx.voiceNote!
+        : '';
+    final noteController = TextEditingController(text: initialNote);
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.link_rounded,
+                color: AppTheme.themeColor, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: UrduAwareText(
+                isUrdu ? 'انٹری کا نوٹ' : 'Transaction note',
+                style: TextStyle(
+                    fontFamily: fontFamily,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15),
+              ),
+            ),
+          ],
+        ),
+        content: TextField(
+          controller: noteController,
+          maxLines: 3,
+          style: TextStyle(fontFamily: fontFamily),
+          decoration: InputDecoration(
+            hintText: isUrdu
+                ? 'اس انٹری یا خرچ کے متعلق نوٹ لکھیں...'
+                : 'Write a note for this transaction...',
+            hintStyle: TextStyle(fontFamily: fontFamily, fontSize: 12),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.themeColor),
+            onPressed: () async {
+              final newNote = noteController.text.trim();
+              Navigator.pop(dialogContext);
+              try {
+                final updatedTx = transaction_model.Transaction.fromMap({
+                  ...tx.toMap(),
+                  'voiceNote': newNote.isNotEmpty ? newNote : 'LINKED',
+                  'updatedAt': DateTime.now().toIso8601String(),
+                });
+                await db.updateTransaction(updatedTx);
+                if (context.mounted) {
+                  AppToast.success(
+                    context,
+                    isUrdu ? 'نوٹ محفوظ ہو گیا' : 'Note saved',
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  AppToast.error(
+                    context,
+                    isUrdu ? 'نوٹ محفوظ نہیں ہو سکا' : 'Could not save note',
+                    subtitle: e.toString(),
+                  );
+                }
+              }
+            },
+            child: UrduAwareText(
+              isUrdu ? 'محفوظ کریں' : 'Save',
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    ).whenComplete(() {
+      Future.delayed(const Duration(milliseconds: 500), () {
+        noteController.dispose();
+      });
+    });
+  }
+
+  void _showDeleteTransactionDialog(
+      BuildContext context,
+      transaction_model.Transaction t,
+      bool isUrdu,
+      String fontFamily,
+      DatabaseService db,
+      ) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: UrduAwareText(
+          isUrdu ? 'ٹرانزیکشن حذف کریں؟' : 'Delete Transaction?',
+          style:
+          TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
+        ),
+        content: UrduAwareText(
+          isUrdu
+              ? 'کیا آپ واقعی یہ ٹرانزیکشن حذف کرنا چاہتے ہیں؟'
+              : 'Are you sure you want to delete this transaction?',
+          style: TextStyle(fontFamily: fontFamily),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              try {
+                await db.deleteTransaction(t.id);
+                if (context.mounted) {
+                  AppToast.success(
+                    context,
+                    isUrdu ? 'حذف ہو گیا' : 'Deleted',
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  AppToast.error(
+                    context,
+                    isUrdu ? 'حذف نہیں ہو سکا' : 'Could not delete',
+                    subtitle: e.toString(),
+                  );
+                }
+              }
+            },
+            child: UrduAwareText(
+              isUrdu ? 'حذف کریں' : 'Delete',
+              style: const TextStyle(
+                  color: AppTheme.expenseColor, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // SEASON NOTE
+  // ═══════════════════════════════════════════════════════════
   Widget _buildSeasonNote(
-    BuildContext context,
-    Profession season,
-    bool isUrdu,
-    String fontFamily,
-  ) {
+      BuildContext context,
+      Profession season,
+      bool isUrdu,
+      String fontFamily,
+      ) {
     final note = season.notes.trim();
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
@@ -884,12 +1975,7 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () => _showSeasonNoteDialog(
-            context,
-            note,
-            isUrdu,
-            fontFamily,
-          ),
+          onTap: () => _showSeasonNoteDialog(context, note, isUrdu, fontFamily),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
@@ -908,11 +1994,8 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
                   ),
                 ),
                 const SizedBox(width: 4),
-                Icon(
-                  PhosphorIcons.arrowSquareOut(),
-                  size: 14,
-                  color: Colors.grey[600],
-                ),
+                Icon(PhosphorIcons.arrowSquareOut(),
+                    size: 14, color: Colors.grey[600]),
               ],
             ),
           ),
@@ -922,11 +2005,7 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
   }
 
   void _showSeasonNoteDialog(
-    BuildContext context,
-    String note,
-    bool isUrdu,
-    String fontFamily,
-  ) {
+      BuildContext context, String note, bool isUrdu, String fontFamily) {
     final lines = note
         .split(RegExp(r'\n(---|──────────────────|\s*[-─]{3,}\s*)\n|\n'))
         .map((l) => l.trim())
@@ -936,17 +2015,15 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: UrduAwareText(
-          isUrdu ? 'سیزن کا نوٹ' : 'Season Note',
-          style: TextStyle(
-            fontFamily: fontFamily,
-            fontWeight: FontWeight.bold,
-          ),
+          isUrdu ? '${_workNoun(isUrdu)} کا نوٹ' : '${_workNoun(isUrdu)} Note',
+          style:
+          TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
         ),
         content: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(dialogContext).size.height * 0.6,
-          ),
+              maxHeight: MediaQuery.of(dialogContext).size.height * 0.6),
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -984,65 +2061,119 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
     );
   }
 
-  void _showTransactionNoteInputDialog(
-    BuildContext context,
-    transaction_model.Transaction tx,
-    Profession season,
-    bool isUrdu,
-    String fontFamily,
-    DatabaseService db,
-  ) {
-    final initialNote =
-        (tx.voiceNote != null && tx.voiceNote != 'LINKED') ? tx.voiceNote! : '';
-    final noteController = TextEditingController(text: initialNote);
-    showDialog(
+  // ═══════════════════════════════════════════════════════════
+  // SEASON PICKER (multiple active)
+  // ═══════════════════════════════════════════════════════════
+  Future<Profession?> _showSeasonPicker(
+      BuildContext context,
+      List<Profession> seasons,
+      bool isUrdu,
+      String fontFamily,
+      ) async {
+    return showModalBottomSheet<Profession>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.link_rounded,
-                color: AppTheme.themeColor, size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-              child: UrduAwareText(
-                isUrdu ? 'منسلک انٹری کا نوٹ' : 'Linked Transaction Note',
-                style: TextStyle(
-                  fontFamily: fontFamily,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              UrduAwareText(
+                isUrdu
+                    ? 'کس ${_workNoun(isUrdu)} میں اندراج کرنا ہے؟'
+                    : 'Which ${_workNoun(isUrdu).toLowerCase()}?',
+                style: TextStyle(
+                    fontFamily: fontFamily,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15),
+              ),
+              const SizedBox(height: 12),
+              ...seasons.map((s) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(PhosphorIcons.plant(),
+                    color: AppTheme.themeColor),
+                title: UrduAwareText(
+                  s.season.isNotEmpty
+                      ? s.season
+                      : (s.cropType.isNotEmpty ? s.cropType : s.name),
+                  style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13.5),
+                ),
+                subtitle: s.areaAcres > 0
+                    ? UrduAwareText(
+                  '${s.areaAcres.toStringAsFixed(0)} ${isUrdu ? 'ایکڑ' : 'acres'}',
+                  style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 11,
+                      color: AppTheme.textSecondary),
+                )
+                    : null,
+                trailing: Icon(Icons.arrow_forward_ios,
+                    size: 12, color: AppTheme.textSecondary),
+                onTap: () => Navigator.pop(sheetContext, s),
+              )),
+            ],
+          ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            UrduAwareText(
-              '${tx.description.isNotEmpty ? tx.description : tx.category} (${Formatters.formatAmountWithCurrency(tx.amount)})',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: AppTheme.textSecondary,
-                fontFamily: fontFamily,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteController,
-              maxLines: 3,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText:
-                    isUrdu ? 'انٹری کا نوٹ / تفصیل' : 'Entry Note / Details',
-                labelStyle: TextStyle(fontFamily: fontFamily),
-                hintText: isUrdu
-                    ? 'اس انٹری یا خرچ کے متعلق نوٹ لکھیں...'
-                    : 'Write a note for this transaction...',
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // START NEW SEASON DIALOG
+  // ═══════════════════════════════════════════════════════════
+  Future<void> _showStartSeasonDialog(
+      BuildContext context,
+      bool isUrdu,
+      String fontFamily,
+      ) async {
+    final nameController = TextEditingController(
+      text: isUrdu ? 'نیا ${_workNoun(isUrdu)}' : 'New ${_workNoun(isUrdu)}',
+    );
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: UrduAwareText(
+          isUrdu
+              ? 'نیا ${_workNoun(isUrdu)} شروع کریں'
+              : 'Start New ${_workNoun(isUrdu)}',
+          style:
+          TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
+        ),
+        content: TextField(
+          controller: nameController,
+          autofocus: true,
+          style: TextStyle(fontFamily: fontFamily),
+          decoration: InputDecoration(
+            labelText:
+            isUrdu ? '${_workNoun(isUrdu)} کا نام' : '${_workNoun(isUrdu)} name',
+            hintText: isUrdu
+                ? 'مثلاً: گندم 2026، کپاس 2026'
+                : 'e.g. Wheat 2026, Cotton 2026',
+            labelStyle: TextStyle(fontFamily: fontFamily),
+            hintStyle: TextStyle(fontFamily: fontFamily, fontSize: 12),
+            border: const OutlineInputBorder(),
+          ),
         ),
         actions: [
           TextButton(
@@ -1050,1161 +2181,167 @@ class _ProfessionSeasonsScreenState extends State<ProfessionSeasonsScreen> {
             child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
           ),
           ElevatedButton(
-            style:
-                ElevatedButton.styleFrom(backgroundColor: AppTheme.themeColor),
-            onPressed: () async {
-              final newNote = noteController.text.trim();
-              Navigator.pop(dialogContext);
-              try {
-                final oldNote =
-                    (tx.voiceNote != null && tx.voiceNote != 'LINKED')
-                        ? tx.voiceNote!.trim()
-                        : '';
-
-                // 1. Update transaction voiceNote
-                final updatedTx = transaction_model.Transaction.fromMap({
-                  ...tx.toMap(),
-                  'voiceNote': newNote.isNotEmpty ? newNote : 'LINKED',
-                  'updatedAt': DateTime.now().toIso8601String(),
-                });
-                await db.updateTransaction(updatedTx);
-
-                // 2. Replace this transaction's old reference in season notes
-                final df = DateFormat('dd/MM/yyyy');
-                final dateStr = df.format(tx.date);
-                final isExpense = tx.type == 'expense';
-                final typeLabel = isExpense
-                    ? (isUrdu ? 'خرچ' : 'Expense')
-                    : (isUrdu ? 'آمدنی' : 'Income');
-                final amountStr =
-                    Formatters.formatAmountWithCurrency(tx.amount);
-                final oldRefLine = oldNote.isNotEmpty
-                    ? '[$dateStr] $typeLabel: $amountStr - $oldNote'
-                    : '[$dateStr] $typeLabel: $amountStr';
-                final refLine = newNote.isNotEmpty
-                    ? '[$dateStr] $typeLabel: $amountStr - $newNote'
-                    : '';
-
-                final currentNotes = season.notes.trim();
-                var updatedNotes = currentNotes;
-                if (oldRefLine.isNotEmpty) {
-                  updatedNotes = updatedNotes
-                      .replaceFirst(oldRefLine, '')
-                      .replaceAll(
-                          '\n──────────────────\n\n──────────────────\n',
-                          '\n──────────────────\n')
-                      .trim();
-                }
-                if (refLine.isNotEmpty) {
-                  final separator =
-                      updatedNotes.isNotEmpty ? '\n──────────────────\n' : '';
-                  updatedNotes = '$updatedNotes$separator$refLine';
-                }
-
-                final updatedSeason = season.copyWith(
-                  notes: updatedNotes.trim(),
-                  updatedAt: DateTime.now(),
-                );
-                await db.updateProfession(updatedSeason);
-
-                if (context.mounted) {
-                  AppToast.success(
-                    context,
-                    isUrdu
-                        ? (newNote.isNotEmpty
-                            ? 'نوٹ محفوظ ہو گیا اور سیزن نوٹ میں شامل کر دیا گیا'
-                            : 'ٹرانزیکشن کا نوٹ ہٹا دیا گیا')
-                        : (newNote.isNotEmpty
-                            ? 'Note saved and added to season notes'
-                            : 'Transaction note removed'),
-                  );
-                }
-              } catch (error, stackTrace) {
-                debugPrint('Unable to save transaction note: $error');
-                debugPrintStack(stackTrace: stackTrace);
-                if (context.mounted) {
-                  AppToast.error(
-                    context,
-                    isUrdu
-                        ? 'ٹرانزیکشن کا نوٹ محفوظ نہیں ہو سکا'
-                        : 'Could not save transaction note',
-                  );
-                }
-              }
-            },
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.themeColor),
+            onPressed: () =>
+                Navigator.pop(dialogContext, nameController.text.trim()),
             child: UrduAwareText(
-              isUrdu ? 'محفوظ کریں' : 'Save',
+              isUrdu ? 'شروع کریں' : 'Start',
               style: const TextStyle(
                   color: Colors.white, fontWeight: FontWeight.bold),
             ),
           ),
         ],
       ),
-    ).whenComplete(() => noteController.dispose());
-  }
+    );
+    Future.delayed(const Duration(milliseconds: 500), () {
+      nameController.dispose();
+    });
 
-  Widget _buildTransactionsForSeason(BuildContext context, DatabaseService db,
-      Profession season, bool isUrdu, String fontFamily,
-      {bool hideSummary = false}) {
-    final txs = db
-        .getAllTransactions()
-        .where((t) => t.professionId == season.id)
-        .toList();
-    txs.sort((a, b) => b.date.compareTo(a.date));
+    if (result == null || result.isEmpty || !mounted) return;
 
-    if (txs.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Center(
-            child: UrduAwareText(
-                isUrdu ? 'کوئی ٹرانزیکشن نہیں' : 'No transactions',
-                style: const TextStyle(fontSize: 12, color: Colors.grey))),
+    try {
+      final db = Provider.of<DatabaseService>(context, listen: false);
+      final now = DateTime.now();
+      final newSeason = Profession(
+        id: now.microsecondsSinceEpoch.toString(),
+        name: result,
+        season: result,
+        categories: widget.masterProfession.categories,
+        parentId: widget.masterProfession.id,
+        categoryType: widget.masterProfession.categoryType,
+        isActive: true,
+        isMaster: false,
+        startDate: now,
+        createdAt: now,
+        updatedAt: now,
       );
+      await db.addProfession(newSeason);
+      if (context.mounted) {
+        AppToast.success(
+          context,
+          isUrdu
+              ? 'نیا ${_workNoun(isUrdu)} شروع ہو گیا'
+              : 'New ${_workNoun(isUrdu).toLowerCase()} started',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppToast.error(
+          context,
+          isUrdu
+              ? '${_workNoun(isUrdu)} شروع نہیں ہو سکا'
+              : 'Could not start ${_workNoun(isUrdu).toLowerCase()}',
+          subtitle: e.toString(),
+        );
+      }
     }
-
-    return Column(
-      children: [
-        ListView.builder(
-          padding: EdgeInsets.zero,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: txs.length,
-          itemBuilder: (context, index) {
-            return _buildTransactionItem(
-                context, txs[index], season, isUrdu, fontFamily,
-                isLast: index == txs.length - 1);
-          },
-        ),
-      ],
-    );
   }
 
-  Widget _buildTransactionItem(
-      BuildContext context,
-      transaction_model.Transaction t,
-      Profession season,
-      bool isUrdu,
-      String fontFamily,
-      {bool isLast = false}) {
-    final isIncome = t.professionSide == 'income';
-    final db = Provider.of<DatabaseService>(context, listen: false);
-    final account = db.getAccount(t.accountId);
-    final partyName = account?.name;
-
-    String cleanCategory = t.category;
-    if (cleanCategory.startsWith('INC:'))
-      cleanCategory = cleanCategory.substring(4);
-    if (cleanCategory.startsWith('EXP:'))
-      cleanCategory = cleanCategory.substring(4);
-    if (cleanCategory == 'income' || cleanCategory == 'expense')
-      cleanCategory = '';
-
-    final String primaryTitle = (partyName != null && partyName.isNotEmpty)
-        ? partyName
-        : (cleanCategory.isNotEmpty ? cleanCategory : t.category);
-
-    final bool hasCustomNote =
-        t.voiceNote != null && t.voiceNote!.trim().isNotEmpty;
-
-    return Column(
-      children: [
-        Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-            onTap: () => ReceiptDialogHelper.showReceiptDialog(
-              context,
-              transaction: t,
-              isLocalTransaction: true,
-            ),
-            onLongPress: () => _showDeleteTransactionDialog(
-                context, t, isUrdu, fontFamily, db),
-            title: UrduAwareText(
-                t.description.isNotEmpty ? t.description : primaryTitle,
-                style: TextStyle(
-                    fontFamily: fontFamily,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    color: AppTheme.darkColor)),
-            subtitle: Row(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      UrduAwareText(DateFormat('dd MMM').format(t.date),
-                          style: const TextStyle(
-                              fontSize: 11, color: AppTheme.textSecondary)),
-                      if (t.description.isNotEmpty &&
-                          partyName != null &&
-                          partyName.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                            width: 4,
-                            height: 4,
-                            decoration: const BoxDecoration(
-                                color: Colors.grey, shape: BoxShape.circle)),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: UrduAwareText(partyName,
-                              style: TextStyle(
-                                  color: AppTheme.themeColor,
-                                  fontWeight: FontWeight.normal,
-                                  fontSize: 11,
-                                  fontFamily: fontFamily),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis),
-                        ),
-                      ],
-                      if (cleanCategory.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                            width: 4,
-                            height: 4,
-                            decoration: const BoxDecoration(
-                                color: Colors.grey, shape: BoxShape.circle)),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: UrduAwareText(
-                            cleanCategory,
-                            style: TextStyle(
-                                color: AppTheme.purpleColor,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 11,
-                                fontFamily: fontFamily),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: () => _showTransactionNoteInputDialog(
-                      context, t, season, isUrdu, fontFamily, db),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasCustomNote) ...[
-                          const Icon(Icons.link_rounded,
-                              size: 13, color: AppTheme.themeColor),
-                          const SizedBox(width: 2),
-                        ],
-                        Icon(
-                            isIncome
-                                ? PhosphorIcons.arrowDownLeft()
-                                : PhosphorIcons.arrowUpRight(),
-                            color: isIncome
-                                ? AppTheme.incomeColor
-                                : AppTheme.expenseColor,
-                            size: 12),
-                        const SizedBox(width: 2),
-                        UrduAwareText(
-                            '${Formatters.formatAmountWithCurrency(t.amount)}',
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: isIncome
-                                    ? AppTheme.incomeColor
-                                    : AppTheme.expenseColor)),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (!isLast)
-          const Divider(height: 1, indent: 12, endIndent: 12, thickness: 0.5),
-      ],
-    );
-  }
-
+  // ═══════════════════════════════════════════════════════════
+  // NAVIGATION HELPERS
+  // ═══════════════════════════════════════════════════════════
   void _navigateToAddTransaction(BuildContext context, Profession season) {
     Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (context) => AddProjectTransactionScreen(
-                  profession: season,
-                )));
-  }
-
-  void _showDeleteTransactionDialog(
-      BuildContext context,
-      transaction_model.Transaction t,
-      bool isUrdu,
-      String fontFamily,
-      DatabaseService db) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: UrduAwareText(
-          isUrdu ? 'ٹرانزیکشن حذف کریں؟' : 'Delete Transaction?',
-          style: TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
-        ),
-        content: UrduAwareText(
-          isUrdu
-              ? 'کیا آپ واقعی اس ٹرانزیکشن کو حذف کرنا چاہتے ہیں؟'
-              : 'Are you sure you want to delete this transaction?',
-          style: TextStyle(fontFamily: fontFamily),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel',
-                style: const TextStyle(color: AppTheme.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              await db.deleteTransaction(t.id);
-              if (context.mounted) Navigator.pop(context);
-              AppToast.success(
-                context,
-                isUrdu ? 'حذف کر دیا گیا' : 'Deleted successfully',
-              );
-            },
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.expenseColor,
-                foregroundColor: Colors.white),
-            child: UrduAwareText(isUrdu ? 'حذف کریں' : 'Delete',
-                style: TextStyle(fontFamily: fontFamily)),
-          ),
-        ],
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddProjectTransactionScreen(profession: season),
       ),
     );
   }
 
   void _navigateToCategoriesScreen(BuildContext context, bool isUrdu) {
-    final cleanCategories = widget.masterProfession.categories
-        .map((c) {
-          if (c.contains(':')) return c.split(':')[1];
-          return c;
-        })
-        .toSet()
-        .toList();
+    final db = Provider.of<DatabaseService>(context, listen: false);
+    final masterId =
+        widget.masterProfession.parentId ?? widget.masterProfession.id;
+    final masterProf = db.getProfession(masterId) ?? widget.masterProfession;
 
     Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (context) => CategoriesManagementScreen(
-                categories: cleanCategories,
-                isUrdu: isUrdu,
-                categoryType:
-                    ProfessionsConfig.categoryTypeFor(widget.masterProfession),
-                onCategoriesUpdated: (newCats) async {
-                  final db =
-                      Provider.of<DatabaseService>(context, listen: false);
-
-                  final updatedProfession = widget.masterProfession
-                      .copyWith(categories: newCats, updatedAt: DateTime.now());
-
-                  await db.updateProfession(updatedProfession);
-
-                  final activeSeason = db
-                      .getSeasons(widget.masterProfession.id)
-                      .where((s) => s.isActive ?? true)
-                      .firstOrNull;
-
-                  if (activeSeason != null) {
-                    await db.updateProfession(activeSeason.copyWith(
-                        categories: newCats, updatedAt: DateTime.now()));
-                  }
-
-                  if (mounted) {
-                    AppToast.success(
-                      context,
-                      isUrdu
-                          ? 'زمرہ جات محفوظ کر لیے گئے ہیں'
-                          : 'Categories saved successfully',
-                    );
-                  }
-                })));
+      context,
+      MaterialPageRoute(
+        builder: (_) => CategoriesManagementScreen(
+          categories: masterProf.categories,
+          isUrdu: isUrdu,
+          categoryType: ProfessionsConfig.categoryTypeFor(masterProf),
+          onCategoriesUpdated: (updated) async {
+            await db.updateProfession(
+              masterProf.copyWith(
+                categories: updated,
+                updatedAt: DateTime.now(),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
-  // 🌾 Screen 1: Start New Season Dialog
-  void _showStartSeasonDialog(
-      BuildContext context, bool isUrdu, String fontFamily) {
+  void _openComparison(BuildContext context) {
     final db = Provider.of<DatabaseService>(context, listen: false);
-    final categoryType =
-        ProfessionsConfig.categoryTypeFor(widget.masterProfession);
-    final isAgriculture = categoryType == ProfessionCategory.agriculture;
-    String selectedCrop = 'دھان';
-    final TextEditingController nameController = TextEditingController(
-      text: isAgriculture
-          ? '${isUrdu ? 'دھان' : 'Rice'} ${DateTime.now().year}'
-          : '',
-    );
-    final TextEditingController areaController = TextEditingController();
-    final TextEditingController rentController = TextEditingController();
-    final nameFocusNode = FocusNode();
-    final areaFocusNode = FocusNode();
-    final rentFocusNode = FocusNode();
-    bool hasFocusedInput = false;
-    bool focusListenersAttached = false;
-    bool isSaving = false;
-
-    final crops = [
-      {'name': 'دھان', 'nameEn': 'Rice', 'icon': PhosphorIcons.plant()},
-      {'name': 'گندم', 'nameEn': 'Wheat', 'icon': PhosphorIcons.plant()},
-      {'name': 'کپاس', 'nameEn': 'Cotton', 'icon': PhosphorIcons.cloud()},
-      {'name': 'گنا', 'nameEn': 'Sugarcane', 'icon': PhosphorIcons.plant()},
-      {'name': 'مکئی', 'nameEn': 'Corn', 'icon': PhosphorIcons.plant()},
-      {'name': 'سبزیاں', 'nameEn': 'Vegetables', 'icon': PhosphorIcons.leaf()},
-      {'name': 'پھل', 'nameEn': 'Fruits', 'icon': PhosphorIcons.appleLogo()},
-      {'name': 'دیگر', 'nameEn': 'Other', 'icon': PhosphorIcons.plus()},
-    ];
-
-    showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          if (!focusListenersAttached) {
-            focusListenersAttached = true;
-            for (final focusNode in [
-              nameFocusNode,
-              if (isAgriculture) areaFocusNode,
-              if (isAgriculture) rentFocusNode,
-            ]) {
-              focusNode.addListener(() {
-                final isFocused = nameFocusNode.hasFocus ||
-                    (isAgriculture &&
-                        (areaFocusNode.hasFocus || rentFocusNode.hasFocus));
-                if (isFocused != hasFocusedInput) {
-                  setDialogState(() => hasFocusedInput = isFocused);
-                }
-              });
-            }
-          }
-
-          return AlertDialog(
-            insetPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: UrduAwareText(
-              isAgriculture
-                  ? (isUrdu ? 'نیا سیزن شروع کریں' : 'Start New Season')
-                  : (isUrdu ? 'نیا پروجیکٹ شروع کریں' : 'Start New Project'),
-              style: TextStyle(
-                  fontFamily: fontFamily, fontWeight: FontWeight.bold),
-            ),
-            content: SizedBox(
-              width: MediaQuery.of(context).size.width * 0.9,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (isAgriculture) ...[
-                      UrduAwareText(
-                        isUrdu ? 'فصل کی قسم منتخب کریں' : 'Select Crop Type',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[700],
-                            fontFamily: fontFamily),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: crops.map((crop) {
-                          final cropName = crop['name'] as String;
-                          final cropLabel =
-                              isUrdu ? cropName : crop['nameEn'] as String;
-                          return ChoiceChip(
-                            label: UrduAwareText(cropLabel),
-                            avatar: Icon(
-                              crop['icon'] as IconData,
-                              size: 16,
-                              color: selectedCrop == cropName
-                                  ? AppTheme.themeColor
-                                  : AppTheme.darkColor,
-                            ),
-                            selected: selectedCrop == cropName,
-                            onSelected: (_) {
-                              setDialogState(() {
-                                selectedCrop = cropName;
-                                nameController.text =
-                                    '$cropLabel ${DateTime.now().year}';
-                              });
-                            },
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
-                    // Grouped Inputs Container (Master Profile Style)
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: hasFocusedInput
-                              ? AppTheme.themeColor
-                              : Colors.grey.shade200,
-                          width: hasFocusedInput ? 1.5 : 1,
-                        ),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Column(
-                          children: [
-                            TextField(
-                              controller: nameController,
-                              focusNode: nameFocusNode,
-                              style: const TextStyle(color: AppTheme.darkColor),
-                              decoration: InputDecoration(
-                                labelText: isAgriculture
-                                    ? (isUrdu ? 'سیزن کا نام' : 'Season Name')
-                                    : (isUrdu
-                                        ? 'پروجیکٹ / کام کا نام'
-                                        : 'Project / Work Name'),
-                                labelStyle: TextStyle(fontFamily: fontFamily),
-                                prefixIcon: Icon(PhosphorIcons.textT(),
-                                    color: AppTheme.themeColor),
-                                border: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 14),
-                              ),
-                            ),
-                            if (isAgriculture) ...[
-                              const Divider(height: 1),
-                              TextField(
-                                controller: areaController,
-                                focusNode: areaFocusNode,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                        decimal: true),
-                                inputFormatters: [
-                                  CurrencyInputFormatter(allowDecimals: true)
-                                ],
-                                style:
-                                    const TextStyle(color: AppTheme.darkColor),
-                                decoration: InputDecoration(
-                                  labelText: isUrdu
-                                      ? 'رقبہ (ایکڑ) — اختیاری'
-                                      : 'Area (Acres) - Optional',
-                                  hintText: 'مثلاً 12',
-                                  labelStyle: TextStyle(fontFamily: fontFamily),
-                                  prefixIcon: Icon(PhosphorIcons.mapPin(),
-                                      color: AppTheme.themeColor),
-                                  border: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 14),
-                                ),
-                              ),
-                              const Divider(height: 1),
-                              TextField(
-                                controller: rentController,
-                                focusNode: rentFocusNode,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                        decimal: true),
-                                inputFormatters: [CurrencyInputFormatter()],
-                                style:
-                                    const TextStyle(color: AppTheme.darkColor),
-                                decoration: InputDecoration(
-                                  labelText: isUrdu
-                                      ? 'کرایہ زمین فی ایکڑ — اختیاری'
-                                      : 'Land Rent per Acre - Optional',
-                                  hintText: 'اگر اپنی زمین ہے تو خالی چھوڑیں',
-                                  hintStyle: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey[400],
-                                      fontFamily: fontFamily),
-                                  labelStyle: TextStyle(fontFamily: fontFamily),
-                                  prefixIcon: Icon(PhosphorIcons.money(),
-                                      color: AppTheme.themeColor),
-                                  border: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 14),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: isSaving ? null : () => Navigator.pop(context),
-                child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
-              ),
-              AppButton(
-                text: isAgriculture
-                    ? (isUrdu ? 'سیزن شروع کریں' : 'Start Season')
-                    : (isUrdu ? 'پروجیکٹ شروع کریں' : 'Start Project'),
-                isLoading: isSaving,
-                onPressed: () async {
-                  if (isSaving) return;
-                  final seasonName = nameController.text.trim();
-                  if (seasonName.isEmpty) {
-                    AppToast.warning(
-                      context,
-                      isUrdu ? 'نام درج کریں' : 'Please enter a name',
-                    );
-                    return;
-                  }
-                  final areaText = areaController.text.trim();
-                  final rentText = rentController.text.trim();
-                  final area = areaText.isEmpty
-                      ? 0.0
-                      : Formatters.tryParseAmount(
-                          areaText,
-                          allowDecimals: true,
-                        );
-                  final rent = rentText.isEmpty
-                      ? 0.0
-                      : Formatters.tryParseAmount(rentText);
-                  if (area == null || rent == null || area < 0 || rent < 0) {
-                    AppToast.warning(
-                      context,
-                      isUrdu
-                          ? 'رقبہ اور کرایہ درست درج کریں'
-                          : 'Enter a valid area and rent',
-                    );
-                    return;
-                  }
-
-                  setDialogState(() => isSaving = true);
-                  var didPop = false;
-                  try {
-                    final now = DateTime.now();
-                    final newSeason = Profession(
-                      id: const Uuid().v4(),
-                      name: widget.masterProfession.name,
-                      categories: widget.masterProfession.categories,
-                      description: widget.masterProfession.description,
-                      totalProduction: 0,
-                      productionUnit: widget.masterProfession.productionUnit,
-                      season: seasonName,
-                      categoryType: categoryType,
-                      cropType: isAgriculture ? selectedCrop : '',
-                      areaAcres: area,
-                      rentPerAcre: rent,
-                      createdAt: now,
-                      updatedAt: now,
-                      isActive: true,
-                      isMaster: false,
-                      parentId: widget.masterProfession.id,
-                    );
-
-                    await db.addProfession(newSeason);
-                    if (context.mounted) {
-                      didPop = true;
-                      Navigator.pop(context);
-                    }
-                  } catch (error, stackTrace) {
-                    debugPrint('Unable to start season: $error');
-                    debugPrintStack(stackTrace: stackTrace);
-                    if (context.mounted) {
-                      AppToast.error(
-                        context,
-                        isUrdu
-                            ? 'سیزن شروع نہیں ہو سکا'
-                            : 'Could not start the season',
-                      );
-                    }
-                  } finally {
-                    if (context.mounted && !didPop) {
-                      setDialogState(() => isSaving = false);
-                    }
-                  }
-                },
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildSeasonPopupMenu(BuildContext context, Profession season,
-      bool isUrdu, String fontFamily, DatabaseService db,
-      {bool isBaseRecord = false}) {
-    return SizedBox(
-      width: 24,
-      height: 24,
-      child: PopupMenuButton<String>(
-        padding: EdgeInsets.zero,
-        icon: Icon(
-          PhosphorIcons.dotsThreeVertical(),
-          size: 16,
-          color: AppTheme.textSecondary,
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        onSelected: (value) {
-          if (value == 'complete') {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => CompleteSeasonScreen(season: season),
-              ),
-            );
-          } else if (value == 'edit_details') {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => CompleteSeasonScreen(
-                  season: season,
-                  isEditingDetails: true,
-                ),
-              ),
-            );
-          } else if (value == 'reactivate') {
-            _reactivateSeason(context, season, isUrdu, fontFamily, db);
-          } else if (value == 'delete') {
-            if (isBaseRecord) {
-              _showClearBaseRecordDialog(context, isUrdu, fontFamily, db);
-            } else {
-              _showDeleteSeasonDialog(context, season, isUrdu, fontFamily);
-            }
-          }
-        },
-        itemBuilder: (context) => [
-          if (!isBaseRecord && (season.isActive ?? true))
-            PopupMenuItem<String>(
-              value: 'complete',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(PhosphorIcons.checkCircle(),
-                      color: AppTheme.incomeColor, size: 18),
-                  const SizedBox(width: 8),
-                  UrduAwareText(
-                    isUrdu
-                        ? '${_workNoun(isUrdu)} مکمل کریں'
-                        : 'Complete ${_workNoun(isUrdu)}',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 14,
-                      fontWeight:
-                          isUrdu ? FontWeight.bold : FontWeight.normal,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (!isBaseRecord && !(season.isActive ?? true)) ...[
-            PopupMenuItem<String>(
-              value: 'edit_details',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(PhosphorIcons.pencilLine(),
-                      color: AppTheme.themeColor, size: 18),
-                  const SizedBox(width: 8),
-                  UrduAwareText(
-                    isUrdu
-                        ? 'تفصیل شامل کریں / ترمیم'
-                        : 'Add / Edit Details',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 14,
-                      fontWeight:
-                          isUrdu ? FontWeight.bold : FontWeight.normal,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'reactivate',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(PhosphorIcons.playCircle(),
-                      color: AppTheme.themeColor, size: 18),
-                  const SizedBox(width: 8),
-                  UrduAwareText(
-                    isUrdu ? 'دوبارہ فعال کریں' : 'Reactivate',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 14,
-                      fontWeight:
-                          isUrdu ? FontWeight.bold : FontWeight.normal,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          PopupMenuItem<String>(
-            value: 'delete',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(PhosphorIcons.trash(),
-                    color: AppTheme.expenseColor, size: 18),
-                const SizedBox(width: 8),
-                UrduAwareText(
-                  isBaseRecord
-                      ? (isUrdu
-                          ? 'بنیادی ریکارڈ صاف کریں'
-                          : 'Clear Base Record')
-                      : (isUrdu ? 'حذف کریں' : 'Delete'),
-                  style: TextStyle(
-                    fontFamily: fontFamily,
-                    fontSize: 14,
-                    fontWeight:
-                        isUrdu ? FontWeight.bold : FontWeight.normal,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showClearBaseRecordDialog(BuildContext context, bool isUrdu,
-      String fontFamily, DatabaseService db) {
-    bool isConfirmed = false;
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: UrduAwareText(
-            isUrdu ? 'بنیادی ریکارڈ صاف کریں؟' : 'Clear Base Record?',
-            style:
-                TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              UrduAwareText(
-                isUrdu
-                    ? 'کیا آپ واقعی اس پیشے کا بنیادی ریکارڈ (وہ ٹرانزیکشنز جو کسی ${_workNoun(isUrdu)} سے منسلک نہیں) صاف کرنا چاہتے ہیں؟ اس سے صرف پرانا ڈیٹا مٹے گا، نئے ریکارڈز محفوظ رہیں گے۔'
-                    : 'Are you sure you want to clear the base record (transactions not linked to any ${_workNoun(isUrdu).toLowerCase()})? This will only delete legacy data; active records will remain safe.',
-                style: TextStyle(fontFamily: fontFamily, fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              CheckboxListTile(
-                value: isConfirmed,
-                onChanged: (val) =>
-                    setDialogState(() => isConfirmed = val ?? false),
-                title: UrduAwareText(
-                  isUrdu
-                      ? 'جی ہاں، میں مٹانا چاہتا ہوں'
-                      : 'Yes, I want to clear',
-                  style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold),
-                ),
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                activeColor: AppTheme.expenseColor,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
-            ),
-            AppButton(
-              text: isUrdu ? 'صاف کریں' : 'Clear',
-              onPressed: isConfirmed
-                  ? () async {
-                      final masterId = widget.masterProfession.id;
-                      final txs = db
-                          .getAllTransactions()
-                          .where((t) => t.professionId == masterId)
-                          .toList();
-
-                      for (var t in txs) {
-                        await db.deleteTransaction(t.id);
-                      }
-
-                      final updatedMaster = widget.masterProfession.copyWith(
-                        totalIncome: 0,
-                        totalExpense: 0,
-                        updatedAt: DateTime.now(),
-                      );
-                      await db.updateProfession(updatedMaster);
-
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        AppToast.info(
-                          context,
-                          isUrdu
-                              ? 'بنیادی ریکارڈ صاف کر دیا گیا'
-                              : 'Base record cleared',
-                        );
-                      }
-                    }
-                  : null,
-              color: AppTheme.expenseColor,
-              size: AppButtonSize.small,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showDeleteSeasonDialog(
-      BuildContext context, Profession season, bool isUrdu, String fontFamily) {
-    bool isConfirmed = false;
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: UrduAwareText(
-            isUrdu
-                ? '${_workNoun(isUrdu)} حذف کریں؟'
-                : 'Delete ${_workNoun(isUrdu)}?',
-            style:
-                TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              UrduAwareText(
-                isUrdu
-                    ? 'کیا آپ واقعی "${season.season}" کو حذف کرنا چاہتے ہیں؟ کھاتے کی ٹرانزیکشنز محفوظ رہیں گی؛ صرف سیزن سے ان کا تعلق ختم ہوگا۔'
-                    : 'Are you sure you want to delete "${season.season}"? Account transactions will be kept and only unlinked from this season.',
-                style: TextStyle(fontFamily: fontFamily),
-              ),
-              const SizedBox(height: 16),
-              CheckboxListTile(
-                value: isConfirmed,
-                onChanged: (val) => setState(() => isConfirmed = val ?? false),
-                title: UrduAwareText(
-                  isUrdu
-                      ? 'جی ہاں، میں ڈیلیٹ کرنا چاہتا ہوں'
-                      : 'Yes, I want to delete',
-                  style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold),
-                ),
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                activeColor: AppTheme.expenseColor,
-              ),
-            ],
-          ),
-          actions: [
-            AppButton(
-              text: isUrdu ? 'منسوخ' : 'Cancel',
-              onPressed: () => Navigator.pop(context),
-              variant: AppButtonVariant.ghost,
-              size: AppButtonSize.small,
-              color: AppTheme.textSecondary,
-            ),
-            AppButton(
-              text: isUrdu ? 'حذف کریں' : 'Delete',
-              onPressed: isConfirmed
-                  ? () async {
-                      final databaseService =
-                          Provider.of<DatabaseService>(context, listen: false);
-                      await databaseService.deleteProfession(season.id);
-                      if (context.mounted) Navigator.pop(context);
-                    }
-                  : null,
-              color: AppTheme.expenseColor,
-              size: AppButtonSize.small,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _reactivateSeason(BuildContext context, Profession season,
-      bool isUrdu, String fontFamily, DatabaseService db) async {
-    final allSeasons = db.getSeasons(widget.masterProfession.id);
-    final activeSeason =
-        allSeasons.where((s) => s.isActive ?? true).firstOrNull;
-
-    if (activeSeason != null) {
-      await db.updateProfession(activeSeason.copyWith(isActive: false));
-    }
-
-    await db.updateProfession(season.copyWith(isActive: true));
-
-    if (context.mounted) {
-      AppToast.success(
+    final seasons = db.getSeasons(widget.masterProfession.id);
+    if (seasons.isEmpty) {
+      AppToast.warning(
         context,
-        isUrdu
-            ? '${_workNoun(isUrdu)} دوبارہ فعال کر دیا گیا ہے'
-            : '${_workNoun(isUrdu)} reactivated successfully',
+        Provider.of<LanguageService>(context, listen: false).isUrdu
+            ? 'موازنے کے لیے کوئی سیزن نہیں'
+            : 'No seasons to compare',
       );
+      return;
     }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SeasonComparisonScreen(seasonA: seasons.first),
+      ),
+    );
   }
 
-  Widget _buildSmallStat(String label, double amount, Color color, bool isUrdu,
-      String fontFamily) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
+  // ═══════════════════════════════════════════════════════════
+  // HELPERS
+  // ═══════════════════════════════════════════════════════════
+  String _getProfitLabel(double income, double netProfit, bool isUrdu) {
+    if (income == 0 && netProfit <= 0) {
+      return isUrdu ? 'آمدنی درج نہیں' : 'No Income';
+    }
+    if (netProfit > 0) return isUrdu ? 'بچت' : 'Savings';
+    return isUrdu ? 'خسارہ' : 'Loss';
+  }
+
+  Color _getProfitColor(double income, double netProfit) {
+    if (income == 0 && netProfit <= 0) return Colors.grey.shade700;
+    if (netProfit > 0) return AppTheme.incomeColor;
+    return AppTheme.expenseColor;
+  }
+
+  Widget _buildSmallStat(
+      String label,
+      double value,
+      Color color,
+      bool isUrdu,
+      String fontFamily,
+      ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         UrduAwareText(
-          '$label: ',
+          label,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 10.5,
             color: AppTheme.textSecondary,
-            fontWeight: FontWeight.bold,
             fontFamily: fontFamily,
           ),
         ),
-        Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: UrduAwareText(
-              Formatters.formatAmountWithCurrency(amount.abs()),
-              style: TextStyle(
-                fontSize: 13,
-                color: color,
-                fontWeight: FontWeight.bold,
-                fontFamily: '',
-              ),
-            ),
+        const SizedBox(height: 2),
+        UrduAwareText(
+          Formatters.formatAmountWithCurrency(value),
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w900,
+            color: color,
+            fontFamily: null,
           ),
         ),
       ],
-    );
-  }
-
-  void _openComparison(
-      BuildContext context, List<Profession> completedSeasons) {
-    if (completedSeasons.length == 1) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => SeasonComparisonScreen(
-            seasonA: completedSeasons.single,
-          ),
-        ),
-      );
-    } else if (completedSeasons.length == 2) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => SeasonComparisonScreen(
-            seasonA: completedSeasons[0],
-            seasonB: completedSeasons[1],
-          ),
-        ),
-      );
-    } else if (completedSeasons.length > 2) {
-      _showSeasonPickerForComparison(context, completedSeasons);
-    }
-  }
-
-  void _showSeasonPickerForComparison(
-      BuildContext context, List<Profession> completedSeasons) {
-    final isUrdu = Provider.of<LanguageService>(context, listen: false).isUrdu;
-    final fontFamily = isUrdu ? 'NooriNastaleeq' : '';
-
-    Profession selectedA = completedSeasons[0];
-    Profession selectedB = completedSeasons[1];
-
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: UrduAwareText(
-            isUrdu
-                ? 'موازنے کے لیے ۲ سیزن منتخب کریں'
-                : 'Select 2 Seasons to Compare',
-            style: TextStyle(
-                fontFamily: fontFamily,
-                fontWeight: FontWeight.bold,
-                fontSize: 16),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              UrduAwareText(isUrdu ? 'پہلا سیزن:' : 'First Season:'),
-              const SizedBox(height: 4),
-              DropdownButton<Profession>(
-                isExpanded: true,
-                value: selectedA,
-                items: completedSeasons
-                    .where((season) => season.id != selectedB.id)
-                    .map((s) {
-                  return DropdownMenuItem(
-                      value: s,
-                      child: UrduAwareText(
-                          s.season.isNotEmpty ? s.season : s.name));
-                }).toList(),
-                onChanged: (val) {
-                  if (val != null && val.id != selectedB.id) {
-                    setDialogState(() => selectedA = val);
-                  }
-                },
-              ),
-              const SizedBox(height: 12),
-              UrduAwareText(isUrdu ? 'دوسرا سیزن:' : 'Second Season:'),
-              const SizedBox(height: 4),
-              DropdownButton<Profession>(
-                isExpanded: true,
-                value: selectedB,
-                items: completedSeasons
-                    .where((season) => season.id != selectedA.id)
-                    .map((s) {
-                  return DropdownMenuItem(
-                      value: s,
-                      child: UrduAwareText(
-                          s.season.isNotEmpty ? s.season : s.name));
-                }).toList(),
-                onChanged: (val) {
-                  if (val != null && val.id != selectedA.id) {
-                    setDialogState(() => selectedB = val);
-                  }
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
-            ),
-            AppButton(
-              text: isUrdu ? 'موازنہ کریں' : 'Compare',
-              onPressed: selectedA.id == selectedB.id
-                  ? null
-                  : () {
-                      Navigator.pop(context);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => SeasonComparisonScreen(
-                            seasonA: selectedA,
-                            seasonB: selectedB,
-                          ),
-                        ),
-                      );
-                    },
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -102,6 +102,22 @@ class ContractService extends ChangeNotifier {
     return null;
   }
 
+  String? clientPaymentIdForTransaction(
+    String? contractId,
+    String transactionId,
+  ) {
+    if (contractId == null || contractId.isEmpty) return null;
+    for (final contract in _contracts) {
+      if (contract.id != contractId) continue;
+      for (final payment in contract.payments) {
+        if ('contract_${contract.id}_${payment.id}' == transactionId) {
+          return payment.id;
+        }
+      }
+    }
+    return null;
+  }
+
   Future<void> reassignPayrollWorkerId({
     required String fromWorkerId,
     required String toWorkerId,
@@ -275,6 +291,81 @@ class ContractService extends ChangeNotifier {
     );
   }
 
+  Transaction _contractChargeTransaction(
+    ContractModel contract, {
+    Transaction? existing,
+  }) {
+    return Transaction(
+      id: 'contract_charge_${contract.id}',
+      accountId: contract.partyId,
+      amount: contract.totalAmount,
+      type: contract.isIncoming ? 'expense' : 'income',
+      category: contract.isIncoming ? 'ٹھیکہ بل' : 'ٹھیکہ واجب الادا',
+      description: contract.title,
+      date: contract.startDate,
+      quantity: 1,
+      rate: contract.totalAmount,
+      receivedAmount: contract.totalPaid,
+      pendingAmount: contract.remainingBalance,
+      paymentMethod: 'credit',
+      isPending: contract.remainingBalance > 0,
+      createdAt: existing?.createdAt ?? contract.createdAt,
+      updatedAt: DateTime.now(),
+      contractId: contract.id,
+      contractName: contract.title,
+    );
+  }
+
+  ContractModel _withAdvancePayment(ContractModel contract) {
+    final advanceId = 'advance_${contract.id}';
+    final otherPayments =
+        contract.payments.where((payment) => payment.id != advanceId).toList();
+    if (contract.advanceAmount <= 0) {
+      return contract.copyWith(payments: otherPayments);
+    }
+
+    final existingAdvance = contract.payments
+        .where((payment) => payment.id == advanceId)
+        .firstOrNull;
+    return contract.copyWith(
+      payments: [
+        ...otherPayments,
+        ContractPayment(
+          id: advanceId,
+          amount: contract.advanceAmount,
+          date: existingAdvance?.date ?? contract.startDate,
+          note: existingAdvance?.note.isNotEmpty == true
+              ? existingAdvance!.note
+              : 'Advance',
+        ),
+      ],
+    );
+  }
+
+  Future<void> _syncContractCharge(
+    ContractModel contract,
+    DatabaseService databaseService,
+  ) async {
+    final transactionId = 'contract_charge_${contract.id}';
+    final existing = databaseService.getTransaction(transactionId);
+    if (contract.partyId.isEmpty || contract.totalAmount <= 0) {
+      if (existing != null) {
+        await databaseService.deleteTransaction(transactionId);
+      }
+      return;
+    }
+
+    final transaction = _contractChargeTransaction(
+      contract,
+      existing: existing,
+    );
+    if (existing == null) {
+      await databaseService.addTransaction(transaction);
+    } else {
+      await databaseService.updateTransaction(transaction);
+    }
+  }
+
   Transaction _laborTransaction(
     ContractModel contract,
     ContractLaborPayment payment,
@@ -303,30 +394,72 @@ class ContractService extends ChangeNotifier {
     );
   }
 
-  Future<void> addContract(ContractModel contract) async {
+  Future<void> addContract(
+    ContractModel contract, {
+    DatabaseService? databaseService,
+  }) async {
     await _ensureInitialized();
     if (contract.id.trim().isEmpty) {
       throw ArgumentError.value(contract.id, 'id', 'Contract ID is required.');
     }
-    if (contract.totalAmount <= 0 || !contract.totalAmount.isFinite) {
+    if (!contract.totalAmount.isFinite ||
+        contract.totalAmount < 0 ||
+        (!contract.isOpenAmount && contract.totalAmount <= 0)) {
       throw ArgumentError.value(contract.totalAmount, 'totalAmount',
           'Must be a positive finite amount.');
+    }
+    if (!contract.advanceAmount.isFinite ||
+        contract.advanceAmount < 0 ||
+        (!contract.isOpenAmount &&
+            contract.advanceAmount > contract.totalAmount)) {
+      throw ArgumentError.value(
+        contract.advanceAmount,
+        'advanceAmount',
+        'Must be finite, nonnegative, and no greater than the contract amount.',
+      );
     }
     if (_box!.containsKey(contract.id)) {
       throw StateError('Contract already exists: ${contract.id}');
     }
-    await _box!.put(contract.id, contract.toMap());
+    final normalized = _withAdvancePayment(contract);
+    await _box!.put(normalized.id, normalized.toMap());
+    if (databaseService != null) {
+      await _syncContractCharge(normalized, databaseService);
+      final advance = normalized.payments
+          .where((payment) => payment.id == 'advance_${normalized.id}')
+          .firstOrNull;
+      if (advance != null) {
+        await databaseService.addTransaction(
+          _clientTransaction(normalized, advance),
+        );
+      }
+    }
     _loadFromBox();
   }
 
-  Future<void> updateContract(ContractModel contract) async {
+  Future<void> updateContract(
+    ContractModel contract, {
+    DatabaseService? databaseService,
+  }) async {
     await _ensureInitialized();
     final existing = _requireContract(contract.id);
-    if (!contract.totalAmount.isFinite || contract.totalAmount <= 0) {
+    if (!contract.totalAmount.isFinite ||
+        contract.totalAmount < 0 ||
+        (!contract.isOpenAmount && contract.totalAmount <= 0)) {
       throw ArgumentError.value(contract.totalAmount, 'totalAmount',
           'Must be a positive finite amount.');
     }
-    if (contract.totalAmount < existing.totalPaid) {
+    if (!contract.advanceAmount.isFinite ||
+        contract.advanceAmount < 0 ||
+        (!contract.isOpenAmount &&
+            contract.advanceAmount > contract.totalAmount)) {
+      throw ArgumentError.value(
+        contract.advanceAmount,
+        'advanceAmount',
+        'Must be finite, nonnegative, and no greater than the contract amount.',
+      );
+    }
+    if (!contract.isOpenAmount && contract.totalAmount < existing.totalPaid) {
       throw StateError(
           'Contract amount cannot be less than the installments already paid.');
     }
@@ -341,8 +474,36 @@ class ContractService extends ChangeNotifier {
       throw StateError(
           'Contract direction cannot change after payments are recorded.');
     }
-    final updated = contract.copyWith(updatedAt: DateTime.now());
+    final updated = _withAdvancePayment(
+      contract.copyWith(updatedAt: DateTime.now()),
+    );
     await _box!.put(updated.id, updated.toMap());
+    if (databaseService != null) {
+      await _syncContractCharge(updated, databaseService);
+      final advance = updated.payments
+          .where((payment) => payment.id == 'advance_${updated.id}')
+          .firstOrNull;
+      final advanceTransactionId =
+          'contract_${updated.id}_advance_${updated.id}';
+      final existingAdvance =
+          databaseService.getTransaction(advanceTransactionId);
+      if (advance == null) {
+        if (existingAdvance != null) {
+          await databaseService.deleteTransaction(advanceTransactionId);
+        }
+      } else {
+        final transaction = _clientTransaction(
+          updated,
+          advance,
+          existing: existingAdvance,
+        );
+        if (existingAdvance == null) {
+          await databaseService.addTransaction(transaction);
+        } else {
+          await databaseService.updateTransaction(transaction);
+        }
+      }
+    }
     _loadFromBox();
   }
 
@@ -382,7 +543,7 @@ class ContractService extends ChangeNotifier {
       throw StateError(
           'A party account is required before recording contract installments.');
     }
-    if (amount > contract.remainingBalance) {
+    if (!contract.isOpenAmount && amount > contract.remainingBalance) {
       throw StateError('Payment exceeds the remaining contract balance.');
     }
     final now = DateTime.now();
@@ -401,6 +562,10 @@ class ContractService extends ChangeNotifier {
         paymentMethod: paymentMethod,
       ));
     }
+    await _syncContractCharge(
+      _requireContract(contractId),
+      databaseService,
+    );
   }
 
   Future<void> addLaborPayment({
@@ -463,6 +628,8 @@ class ContractService extends ChangeNotifier {
           amount: amount,
           date: p.date,
           note: note,
+          workerId: p.workerId,
+          workerPayrollPaymentId: p.workerPayrollPaymentId,
         );
       }
       return p;
@@ -514,7 +681,17 @@ class ContractService extends ChangeNotifier {
         .deleteTransaction('contract_${contract.id}_$paymentId');
     final updatedPayments =
         contract.payments.where((payment) => payment.id != paymentId).toList();
-    await updateContract(contract.copyWith(payments: updatedPayments));
+    await updateContract(
+      contract.copyWith(
+        payments: updatedPayments,
+        advanceAmount:
+            paymentId == 'advance_${contract.id}' ? 0 : contract.advanceAmount,
+      ),
+    );
+    await _syncContractCharge(
+      _requireContract(contractId),
+      databaseService,
+    );
   }
 
   Future<void> editClientPayment({
@@ -523,6 +700,8 @@ class ContractService extends ChangeNotifier {
     required double amount,
     required String note,
     required DatabaseService databaseService,
+    DateTime? date,
+    String? paymentMethod,
   }) async {
     await _ensureInitialized();
     _validatePaymentAmount(amount);
@@ -531,19 +710,22 @@ class ContractService extends ChangeNotifier {
     if (oldPayment == null) {
       throw StateError('Contract payment not found: $paymentId');
     }
-    if (amount > contract.remainingBalance + oldPayment.amount) {
+    if (!contract.isOpenAmount &&
+        amount > contract.remainingBalance + oldPayment.amount) {
       throw StateError('Payment exceeds the remaining contract balance.');
     }
     final updatedPayment = ContractPayment(
       id: oldPayment.id,
       amount: amount,
-      date: oldPayment.date,
+      date: date ?? oldPayment.date,
       note: note.isNotEmpty ? note : 'Contract Installment',
     );
+    final isAdvance = paymentId == 'advance_${contract.id}';
     final updatedContract = contract.copyWith(
       payments: contract.payments
           .map((payment) => payment.id == paymentId ? updatedPayment : payment)
           .toList(),
+      advanceAmount: isAdvance ? amount : contract.advanceAmount,
     );
     await updateContract(updatedContract);
     if (contract.partyId.isNotEmpty) {
@@ -553,6 +735,7 @@ class ContractService extends ChangeNotifier {
         contract,
         updatedPayment,
         existing: existing,
+        paymentMethod: paymentMethod,
       );
       if (existing == null) {
         await databaseService.addTransaction(transaction);
@@ -560,5 +743,9 @@ class ContractService extends ChangeNotifier {
         await databaseService.updateTransaction(transaction);
       }
     }
+    await _syncContractCharge(
+      _requireContract(contractId),
+      databaseService,
+    );
   }
 }

@@ -20,6 +20,7 @@ import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/widgets/app_button.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/features/settings/app_lock_settings_screen.dart';
+import 'package:account_app/features/settings/subscription_screen.dart';
 import 'package:account_app/features/shopkeeper/sales_analytics_screen.dart';
 import 'currency_settings_dialog.dart';
 import 'package:account_app/features/settings/backup_screen.dart';
@@ -272,6 +273,24 @@ class _ShopkeeperToolsGridState extends State<ShopkeeperToolsGrid> {
                       label: isUrdu ? 'زبان اور کرنسی' : 'Language & Currency',
                       onTap: () => CurrencySettingsDialog.show(
                           context, isUrdu, fontFamily),
+                    ),
+                  ),
+
+                  SizedBox(
+                    width: itemWidth,
+                    height: itemHeight,
+                    child: _buildItem(
+                      context,
+                      icon: PhosphorIcons.star(),
+                      label: isUrdu ? 'پرو' : 'Pro',
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const SubscriptionScreen(),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -1004,9 +1023,9 @@ class _ShopkeeperToolsGridState extends State<ShopkeeperToolsGrid> {
             'کاروباری ساتھی (Account App) دکانداروں اور کاروباری افراد کے کھاتوں، لین دین، اسٹاک اور مزدوروں کی اجرت کے ریکارڈ سنبھالنے کے لیے ہے۔ یہ پالیسی بتاتی ہے کہ ایپ کون سا ڈیٹا استعمال کرتی ہے۔',
             'مؤثر تاریخ: 27 نومبر 2026',
             '1. جمع ہونے والا ڈیٹا\nاکاؤنٹ کے لیے فون نمبر اور SMS تصدیقی کوڈ استعمال ہوتے ہیں۔ آپ کا نام، ای میل، دکان کا نام، پیشہ، تصویر اور ہاتھ سے درج کردہ کاروباری پتہ بھی محفوظ ہو سکتے ہیں۔ ای میل اختیاری ہے، لیکن کلاؤڈ بیک اپ بنانے کے لیے پروفائل میں ای میل درج ہونا ضروری ہے۔\nآپ کے درج کردہ کاروباری ریکارڈ میں گاہکوں/سپلائرز کے نام، فون نمبر اور پتے، لین دین کی رقوم، تاریخیں، نوٹس، اسٹاک، معاہدے، مزدوروں کی حاضری/اجرت اور اپ لوڈ کی گئی تصاویر شامل ہو سکتی ہیں۔ رابطے صرف اس وقت پڑھے جاتے ہیں جب آپ کسی رابطے کو خود منتخب کرتے ہیں۔',
-            '2. ڈیٹا کا استعمال\nیہ معلومات فون نمبر کے ذریعے اکاؤنٹ کی تصدیق، کاروباری ریکارڈ سنبھالنے، ایپ کے سنک فنکشن کے چلنے پر متعلقہ ڈیٹا کلاؤڈ سے ملانے، آپ کی درخواست پر بیک اپ/ریسٹور، پروفائل اور دکان کی معلومات دکھانے، اور متعلقہ مزدور کو اجرت کے اندراج کی اطلاع دینے کے لیے استعمال ہوتی ہیں۔',
+            '2. ڈیٹا کا استعمال\nیہ معلومات فون نمبر کے ذریعے اکاؤنٹ کی تصدیق، کاروباری ریکارڈ سنبھالنے، ایپ کے سنک فنکشن کے چلنے پر متعلقہ ڈیٹا کلاؤڈ سے ملانے، آپ کی درخواست پر بیک اپ/ریسٹور، پروفائل اور دکان کی معلومات دکھانے، اور متعلقہ مزدور کو اجرت کے اندراج کی اطلاع دینے کے لیے استعمال ہوتی ہیں۔ PIN بھول جانے پر آپ کے محفوظ recovery email پر عارضی تصدیقی کوڈ بھیجا جاتا ہے؛ یہ ای میل Resend کے ذریعے پہنچائی جاتی ہے۔',
             '3. مقامی اور کلاؤڈ اسٹوریج\nایپ کاروباری ریکارڈ فون پر مقامی ڈیٹا بیس میں رکھتی ہے۔ اکاؤنٹس، لین دین اور کچھ دیگر ریکارڈ سنک کے ذریعے Firebase پر بھی جا سکتے ہیں؛ بیک اپ آپ کی درخواست پر Firebase میں محفوظ ہوتا ہے۔ ایپ کی بعض ترتیبات SharedPreferences اور ایپ لاک کی حساس معلومات ڈیوائس کے محفوظ اسٹوریج میں رکھی جاتی ہیں۔',
-            '4. رسائی اور شیئرنگ\nآپ کے نجی کھاتے اور لین دین عموماً آپ کے اکاؤنٹ تک محدود ہیں۔ اگر مزدور کا فون نمبر ایپ اکاؤنٹ سے مل جائے تو اجرت کا مخصوص اندراج اس مزدور کے اکاؤنٹ میں بھی نقل ہو سکتا ہے۔ اس میں رقم، تاریخ، اندراج کی تفصیل، آپ کا نام اور فون نمبر شامل ہو سکتے ہیں۔ سائن اِن صارفین آپ کا تصدیق شدہ فون نمبر، نام، تصویر، پیشہ، کاروباری پتہ اور دکان کا نام دیکھ سکتے ہیں۔ دکان کی معلومات، آئٹمز اور ریویوز بھی سائن اِن صارفین کو نظر آ سکتے ہیں۔ Firebase/Google اکاؤنٹ اور کلاؤڈ ہوسٹنگ فراہم کرتے ہیں۔',
+            '4. رسائی اور شیئرنگ\nآپ کے نجی کھاتے اور لین دین عموماً آپ کے اکاؤنٹ تک محدود ہیں۔ اگر مزدور کا فون نمبر ایپ اکاؤنٹ سے مل جائے تو اجرت کا مخصوص اندراج اس مزدور کے اکاؤنٹ میں بھی نقل ہو سکتا ہے۔ اس میں رقم، تاریخ، اندراج کی تفصیل، آپ کا نام اور فون نمبر شامل ہو سکتے ہیں۔ سائن اِن صارفین آپ کا تصدیق شدہ فون نمبر، نام، تصویر، پیشہ، کاروباری پتہ اور دکان کا نام دیکھ سکتے ہیں۔ دکان کی معلومات، آئٹمز اور ریویوز بھی سائن اِن صارفین کو نظر آ سکتے ہیں۔ Firebase/Google اکاؤنٹ اور کلاؤڈ ہوسٹنگ فراہم کرتے ہیں؛ Resend صرف PIN recovery ای میل پہنچانے کے لیے استعمال ہوتا ہے۔',
             '5. بیک اپ اور ریسٹور\nکلاؤڈ بیک اپ بنانے کے لیے پروفائل میں ای میل درکار ہے۔ بیک اپ میں آپ کے کاروباری ریکارڈ کی نقل شامل ہو سکتی ہے اور اسے آپ کے اکاؤنٹ سے جوڑا جاتا ہے؛ بیک اپ آن کرنے سے پہلے یقینی بنائیں کہ آپ کو یہ سہولت درکار ہے۔',
             '6. ڈیٹا رکھنے اور اکاؤنٹ حذف کرنے کی مدت\nایپ کی سیٹنگز سے اکاؤنٹ حذف کرنے کی درخواست دی جا سکتی ہے۔ درخواست پر اکاؤنٹ فوراً غیر فعال ہوتا ہے اور 30 دن کے اندر دوبارہ لاگ اِن کر کے بحال کیا جا سکتا ہے۔ اس مدت میں دکان کی کچھ معلومات سائن اِن صارفین کو نظر آ سکتی ہیں۔ 30 دن بعد کلاؤڈ اکاؤنٹ، متعلقہ ریکارڈ، بیک اپ اور اپ لوڈ کردہ فائلیں حذف کرنے کے لیے سرور پر شیڈول ہوتی ہیں۔ [تصدیق درکار: سرور فنکشنز کی deployment اور 30 دن بعد حذف ہونے کے عمل کی عملی جانچ] پہلے ورژن میں بنائی گئی کوئی marketplace لسٹنگ، اگر موجود ہو، اکاؤنٹ حذف ہونے تک نجی طور پر باقی رہ سکتی ہے۔ دوسرے صارفین کے اپنے ریکارڈ میں محفوظ کی گئی آزاد نقلیں بھی باقی رہ سکتی ہیں۔',
             '7. اجازتیں اور مقام\nکیمرہ تصاویر لینے یا اسکین کرنے، Contacts منتخب رابطہ چننے، Internet کلاؤڈ سروسز کے لیے، اور biometric اجازت ایپ لاک کے لیے استعمال ہوتی ہے۔ ایپ GPS، لوکیشن اجازت، نقشہ، آن لائن ایڈریس تلاش یا آڈیو ریکارڈنگ استعمال نہیں کرتی؛ کاروباری پتہ صرف آپ کے ہاتھ سے درج کرنے پر محفوظ ہوتا ہے۔ پہلے ورژن کے محفوظ کردہ کوآرڈینیٹس، اگر موجود ہوں، پروفائل محفوظ کرنے یا اکاؤنٹ حذف ہونے تک کلاؤڈ میں رہ سکتے ہیں۔',
@@ -1019,9 +1038,9 @@ class _ShopkeeperToolsGridState extends State<ShopkeeperToolsGrid> {
             'Karobari Saathi (Account App) helps shopkeepers and business owners manage accounts, transactions, inventory and worker wage records. This policy explains what information the app uses.',
             'Effective date: November 27, 2026',
             '1. Information we collect\nYour phone number and SMS verification code are used for account authentication. Your name, email, shop name, profession, photo and manually entered business address may also be stored. Email is optional for the account, but is required in your profile to create a cloud backup.\nBusiness records you enter may include customer/supplier names, phone numbers and addresses, transaction amounts, dates and notes, inventory, contracts, worker attendance/payroll, and uploaded images. Contacts are accessed only when you choose a contact.',
-            '2. How we use information\nWe use this information to authenticate your account by phone, manage business records, sync relevant data to the cloud when the app sync function runs, create or restore a backup at your request, display profile and shop information, and notify the relevant worker about a wage entry.',
+            '2. How we use information\nWe use this information to authenticate your account by phone, manage business records, sync relevant data to the cloud when the app sync function runs, create or restore a backup at your request, display profile and shop information, and notify the relevant worker about a wage entry. If you forget your PIN, a temporary verification code is sent to your saved recovery email through Resend.',
             '3. Local and cloud storage\nThe app stores business records in a local database on your device. Accounts, transactions and some other records may also be synced to Firebase; a backup is stored in Firebase when you request one. Some app settings are stored in SharedPreferences; sensitive app-lock information is kept in the device secure storage.',
-            '4. Access and sharing\nYour private accounts and transactions are generally limited to your account. If a worker’s phone number matches an app account, a specific wage entry may also be copied to that worker’s account. It may include the amount, date, entry description, your name and phone number. Signed-in users can see your verified phone number, name, photo, profession, business address and shop name. Shop information, items and reviews may also be visible to signed-in users. Firebase/Google provide account and cloud-hosting services.',
+            '4. Access and sharing\nYour private accounts and transactions are generally limited to your account. If a worker’s phone number matches an app account, a specific wage entry may also be copied to that worker’s account. It may include the amount, date, entry description, your name and phone number. Signed-in users can see your verified phone number, name, photo, profession, business address and shop name. Shop information, items and reviews may also be visible to signed-in users. Firebase/Google provide account and cloud-hosting services; Resend is used only to deliver PIN recovery emails.',
             '5. Backup and restore\nAn email address in your profile is required to create a cloud backup. A backup may contain copies of your business records and is associated with your account. Enable this feature only if you want cloud backups.',
             '6. Retention and account deletion\nYou can request account deletion in Settings. The account is disabled immediately and can be restored by signing in within 30 days. Some shop information may remain visible to signed-in users during this period. After 30 days, the server is configured to schedule deletion of the cloud account, associated records, backups and uploaded files. [Verification required: confirm the server functions are deployed and the 30-day deletion process has been tested.] Any marketplace listings created in an earlier version, if present, may remain private until account deletion. Independent copies that other users keep in their own records may also remain.',
             '7. Permissions and location\nCamera is used to take photos or scan; Contacts to choose a contact; Internet for cloud services; and biometric permission for the app lock. The app does not use GPS, location permission, maps, online address lookup or audio recording; a business address is stored only when you enter it manually. Coordinates saved by an earlier version, if any, may remain in cloud storage until you save your profile or account deletion completes.',

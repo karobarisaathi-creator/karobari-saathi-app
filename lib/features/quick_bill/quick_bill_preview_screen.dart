@@ -506,8 +506,10 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
       }
 
       if (mounted) setState(() => _savingStage = 'cloud');
-      final cloudSynced =
-          await databaseService.syncTransactionToCloud(transaction);
+      final cloudSynced = await databaseService.syncTransactionToCloud(
+        transaction,
+        timeout: const Duration(seconds: 2),
+      );
       if (!cloudSynced) {
         followUpFailures.add(
           isUrdu

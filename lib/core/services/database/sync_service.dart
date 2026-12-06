@@ -5,6 +5,7 @@ import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/transaction_model.dart' as model;
 import 'package:account_app/core/models/profession_model.dart';
 import 'package:account_app/core/models/category_model.dart';
+import 'package:account_app/core/models/contract_model.dart';
 import 'dart:async';
 import 'base_service.dart';
 import 'account_service.dart';
@@ -16,7 +17,12 @@ class SyncService extends BaseService {
   final ProfessionService _professionService = ProfessionService();
   final TransactionService _transactionService = TransactionService();
 
-  StreamSubscription? _accountsSub, _txSub, _proSub, _catSub, _connectivitySub;
+  StreamSubscription? _accountsSub,
+      _txSub,
+      _proSub,
+      _catSub,
+      _contractsSub,
+      _connectivitySub;
   bool _hasCompletedInitialFetch = false;
   String? _listeningUserId;
 
@@ -110,6 +116,27 @@ class SyncService extends BaseService {
     }, onError: (Object error, StackTrace stackTrace) {
       _logRealtimeSyncError('professions', error, stackTrace);
     });
+
+    _contractsSub = userDoc.collection('contracts').snapshots().listen(
+      (snap) async {
+        for (final change in snap.docChanges) {
+          if (change.type == DocumentChangeType.removed) {
+            await contractsBox?.delete(change.doc.id);
+            continue;
+          }
+          final data = change.doc.data();
+          if (data == null) continue;
+          final contractData = Map<String, dynamic>.from(data)
+            ..putIfAbsent('id', () => change.doc.id);
+          final contract = ContractModel.fromMap(contractData);
+          await contractsBox?.put(contract.id, contract.toMap());
+        }
+        notifyListeners();
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        _logRealtimeSyncError('contracts', error, stackTrace);
+      },
+    );
   }
 
   void stopRealtimeSync() {
@@ -117,10 +144,12 @@ class SyncService extends BaseService {
     _txSub?.cancel();
     _proSub?.cancel();
     _catSub?.cancel();
+    _contractsSub?.cancel();
     _accountsSub = null;
     _txSub = null;
     _proSub = null;
     _catSub = null;
+    _contractsSub = null;
     _listeningUserId = null;
   }
 
@@ -147,6 +176,26 @@ class SyncService extends BaseService {
       for (var c in categoriesBox!.values)
         batch.set(userDoc.collection('categories').doc(c.id), c.toMap());
     }
+    if (contractsBox != null) {
+      final localContractIds = <String>{};
+      for (final value in contractsBox!.values) {
+        if (value is! Map) continue;
+        final contract = ContractModel.fromMap(value);
+        localContractIds.add(contract.id);
+        batch.set(
+          userDoc.collection('contracts').doc(contract.id),
+          contract.toMap(),
+        );
+      }
+      if (_hasCompletedInitialFetch) {
+        final remoteContracts = await userDoc.collection('contracts').get();
+        for (final document in remoteContracts.docs) {
+          if (!localContractIds.contains(document.id)) {
+            batch.delete(document.reference);
+          }
+        }
+      }
+    }
     await batch.commit();
   }
 
@@ -161,6 +210,7 @@ class SyncService extends BaseService {
       userDoc.collection('transactions').get(),
       userDoc.collection('professions').get(),
       userDoc.collection('categories').get(),
+      userDoc.collection('contracts').get(),
     ]);
 
     for (var d in snaps[0].docs)
@@ -171,6 +221,12 @@ class SyncService extends BaseService {
       await professionsBox?.put(d.id, Profession.fromMap(d.data()));
     for (var d in snaps[3].docs)
       await categoriesBox?.put(d.id, Category.fromMap(d.data()));
+    for (final document in snaps[4].docs) {
+      final data = Map<String, dynamic>.from(document.data())
+        ..putIfAbsent('id', () => document.id);
+      final contract = ContractModel.fromMap(data);
+      await contractsBox?.put(contract.id, contract.toMap());
+    }
 
     for (final account in accountsBox?.values ?? <Account>[]) {
       await _accountService.recalculateAccountBalance(account.id);

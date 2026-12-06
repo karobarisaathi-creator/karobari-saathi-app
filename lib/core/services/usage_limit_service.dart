@@ -17,27 +17,35 @@ class UsageLimitService {
   final int freeScanLimit = 3;
 
   // ==================== PREMIUM CHECK ====================
-  
+
   /// Check if user has premium
   Future<bool> _isPremium() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return false;
-    
-    try {
-      // Check Firestore for premium status
-      final doc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-      
-      return doc.data()?['isPremium'] ?? false;
-    } catch (e) {
-      return false;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+    final data = doc.data();
+    if (data?['isPremium'] != true) return false;
+
+    final subscription = data?['subscription'];
+    if (subscription is! Map || !subscription.containsKey('expiresAt')) {
+      return true;
     }
+
+    final expiry = subscription['expiresAt'];
+    final expiresAt = expiry is Timestamp
+        ? expiry.toDate()
+        : expiry is String
+            ? DateTime.tryParse(expiry)
+            : null;
+    return expiresAt?.isAfter(DateTime.now()) ?? false;
   }
 
   // ==================== RESET COUNTERS ====================
-  
+
   /// Reset daily counters if needed
   Future<void> _resetDailyIfNeeded() async {
     final prefs = await SharedPreferences.getInstance();
@@ -65,7 +73,7 @@ class UsageLimitService {
   }
 
   // ==================== CHECK FUNCTIONS ====================
-  
+
   /// Check if user can search
   Future<Map<String, dynamic>> canSearch() async {
     if (await _isPremium()) {
@@ -94,7 +102,8 @@ class UsageLimitService {
       return {
         'allowed': false,
         'reason': 'monthly_limit',
-        'message': 'آپ اس ماہ کی 50 سرچ کی حد پار کر چکے ہیں۔ اگلے مہینے دوبارہ کوشش کریں۔',
+        'message':
+            'آپ اس ماہ کی 50 سرچ کی حد پار کر چکے ہیں۔ اگلے مہینے دوبارہ کوشش کریں۔',
         'limit': freeMonthlyLimit,
         'used': monthlySearches,
         'remaining': 0,
@@ -124,7 +133,8 @@ class UsageLimitService {
       return {
         'allowed': false,
         'reason': 'scan_limit',
-        'message': 'آپ آج کی 3 تصویر اسکین کی حد پار کر چکے ہیں۔ کل دوبارہ کوشش کریں۔',
+        'message':
+            'آپ آج کی 3 تصویر اسکین کی حد پار کر چکے ہیں۔ کل دوبارہ کوشش کریں۔',
         'limit': freeScanLimit,
         'used': dailyScans,
         'remaining': 0,
@@ -139,7 +149,7 @@ class UsageLimitService {
   }
 
   // ==================== INCREMENT FUNCTIONS ====================
-  
+
   /// Increment search count
   Future<void> incrementSearch() async {
     if (await _isPremium()) return;
@@ -162,7 +172,7 @@ class UsageLimitService {
   }
 
   // ==================== GET REMAINING LIMITS ====================
-  
+
   /// Get remaining limits for display
   Future<Map<String, dynamic>> getRemainingLimits() async {
     if (await _isPremium()) {

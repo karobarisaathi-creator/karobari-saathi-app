@@ -2,10 +2,15 @@ import 'dart:typed_data';
 
 import 'package:account_app/core/models/contract_model.dart';
 import 'package:account_app/core/services/contract_document_service.dart';
+import 'package:account_app/core/services/contract_service.dart';
+import 'package:account_app/core/services/database_service.dart';
+import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 class ContractDocumentsScreen extends StatefulWidget {
   final String contractTitle;
+  final String? contractId;
   final List<ContractDocument> documents;
   final bool isUrdu;
 
@@ -14,6 +19,7 @@ class ContractDocumentsScreen extends StatefulWidget {
     required this.contractTitle,
     required this.documents,
     required this.isUrdu,
+    this.contractId,
   });
 
   @override
@@ -30,6 +36,56 @@ class _ContractDocumentsScreenState extends State<ContractDocumentsScreen> {
   void initState() {
     super.initState();
     _imageLoads = {};
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _uploadPendingDocuments();
+    });
+  }
+
+  Future<void> _uploadPendingDocuments() async {
+    if (widget.contractId == null) return;
+    final contracts = Provider.of<ContractService>(context, listen: false);
+    final database = Provider.of<DatabaseService>(context, listen: false);
+    ContractModel? current;
+    for (final contract in contracts.contracts) {
+      if (contract.id == widget.contractId) {
+        current = contract;
+        break;
+      }
+    }
+    if (current == null) return;
+    try {
+      final documents = <ContractDocument>[];
+      var changed = false;
+      for (final document in current.documents) {
+        final uploaded = await _documentService.uploadPendingDocument(
+          contractId: current.id,
+          document: document,
+        );
+        documents.add(uploaded);
+        changed = changed || uploaded.storagePath != document.storagePath;
+      }
+      if (!changed) return;
+      await contracts.updateContract(current.copyWith(documents: documents));
+      await database.syncWithFirebase();
+      if (mounted) {
+        AppToast.success(
+          context,
+          widget.isUrdu
+              ? 'تصاویر کلاؤڈ میں محفوظ ہو گئیں'
+              : 'Contract images synced to cloud',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        AppToast.error(
+          context,
+          widget.isUrdu
+              ? 'تصاویر کلاؤڈ میں محفوظ نہیں ہو سکیں'
+              : 'Could not sync contract images',
+          subtitle: error.toString(),
+        );
+      }
+    }
   }
 
   Future<Uint8List> _loadImage(ContractDocument document) =>

@@ -44,7 +44,7 @@ class TransactionService extends BaseService {
 
   Future<bool> syncTransactionToCloud(
     model.Transaction transaction, {
-    Duration timeout = const Duration(seconds: 8),
+    Duration timeout = const Duration(seconds: 2),
   }) async {
     final user = auth.currentUser;
     if (user == null) return false;

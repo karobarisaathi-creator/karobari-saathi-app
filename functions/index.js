@@ -3,13 +3,33 @@ const {
 } = require("firebase-functions/v2/firestore");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
+const {onMessagePublished} = require("firebase-functions/v2/pubsub");
+const {defineSecret, defineString} = require("firebase-functions/params");
 const admin = require("firebase-admin");
+const crypto = require("node:crypto");
+const {google} = require("googleapis");
+const {
+  productId: playSubscriptionProductId,
+  resolvePlaySubscription,
+} = require("./subscription_utils");
 
 admin.initializeApp();
 
 const workerWageAccrualPrefix = "WORKER_PAYROLL:ACCRUAL:";
 const workerWagePaymentPrefix = "WORKER_PAYROLL:PAYMENT:";
 const deletionGracePeriodMs = 30 * 24 * 60 * 60 * 1000;
+const resendApiKey = defineSecret("RESEND_API_KEY");
+const resendFromEmail = defineString("RESEND_FROM_EMAIL", {default: ""});
+const playPackageName = defineString(
+  "PLAY_PACKAGE_NAME",
+  {default: "com.zalooq.account_app"},
+);
+const androidPublisher = google.androidpublisher({
+  version: "v3",
+  auth: new google.auth.GoogleAuth({
+    scopes: ["https://www.googleapis.com/auth/androidpublisher"],
+  }),
+});
 
 function requireAuthenticatedUid(request) {
   if (!request.auth) {
@@ -17,6 +37,409 @@ function requireAuthenticatedUid(request) {
   }
   return request.auth.uid;
 }
+
+function subscriptionTokenHash(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+async function fetchPlaySubscription(token) {
+  const {data} = await androidPublisher.purchases.subscriptionsv2.get({
+    packageName: playPackageName.value(),
+    token,
+  });
+  return data;
+}
+
+async function writePlaySubscription(uid, token, subscription) {
+  const entitlement = resolvePlaySubscription(subscription);
+  const db = admin.firestore();
+  const userRef = db.collection("users").doc(uid);
+  const tokenRef = db.collection("play_subscription_tokens")
+    .doc(subscriptionTokenHash(token));
+
+  await db.runTransaction(async (transaction) => {
+    const [userSnapshot, tokenSnapshot] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(tokenRef),
+    ]);
+    if (!userSnapshot.exists || userSnapshot.data().isDeactivated === true) {
+      throw new HttpsError(
+        "failed-precondition",
+        "An active account is required for a subscription.",
+      );
+    }
+    if (tokenSnapshot.exists && tokenSnapshot.data().uid !== uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "This purchase is already associated with another account.",
+      );
+    }
+
+    transaction.set(tokenRef, {
+      uid,
+      productId: entitlement.productId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    transaction.set(userRef, {
+      isPremium: entitlement.isPremium,
+      subscription: {
+        platform: "google_play",
+        productId: entitlement.productId,
+        basePlanId: entitlement.basePlanId,
+        state: entitlement.state,
+        expiresAt: entitlement.expiryTime
+          ? admin.firestore.Timestamp.fromDate(entitlement.expiryTime)
+          : null,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+    }, {merge: true});
+  });
+
+  return entitlement;
+}
+
+exports.verifyGooglePlaySubscription = onCall(async (request) => {
+  const uid = requireAuthenticatedUid(request);
+  const token = typeof request.data?.purchaseToken === "string"
+    ? request.data.purchaseToken.trim()
+    : "";
+  const requestedProductId = request.data?.productId;
+  if (
+    token.length < 20 ||
+    token.length > 4096 ||
+    requestedProductId !== playSubscriptionProductId
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "A valid Google Play subscription purchase is required.",
+    );
+  }
+
+  const userSnapshot = await admin.firestore()
+    .collection("users")
+    .doc(uid)
+    .get();
+  if (!userSnapshot.exists || userSnapshot.data().isDeactivated === true) {
+    throw new HttpsError(
+      "failed-precondition",
+      "An active account is required for a subscription.",
+    );
+  }
+
+  let playSubscription;
+  try {
+    playSubscription = await fetchPlaySubscription(token);
+  } catch (error) {
+    console.error("Google Play subscription verification failed.", error);
+    throw new HttpsError(
+      "failed-precondition",
+      "Google Play could not verify this subscription.",
+    );
+  }
+  const expectedAccountId = crypto
+    .createHash("sha256")
+    .update(uid)
+    .digest("hex");
+  if (
+    playSubscription.externalAccountIdentifiers
+      ?.obfuscatedExternalAccountId !== expectedAccountId
+  ) {
+    throw new HttpsError(
+      "permission-denied",
+      "This purchase is not linked to the signed-in account.",
+    );
+  }
+
+  const entitlement = resolvePlaySubscription(playSubscription);
+  if (!entitlement.productId) {
+    throw new HttpsError(
+      "permission-denied",
+      "The Google Play purchase is not a supported subscription.",
+    );
+  }
+
+  const savedEntitlement = await writePlaySubscription(
+    uid,
+    token,
+    playSubscription,
+  );
+  return {
+    isPremium: savedEntitlement.isPremium,
+    productId: savedEntitlement.productId,
+    basePlanId: savedEntitlement.basePlanId,
+    expiresAt: savedEntitlement.expiryTime?.toISOString() || null,
+    state: savedEntitlement.state,
+  };
+});
+
+exports.syncGooglePlaySubscriptionNotifications = onMessagePublished(
+  {topic: "play-subscription-notifications", retry: true},
+  async (event) => {
+    const encodedData = event.data.message.data;
+    if (!encodedData) return;
+
+    let notification;
+    try {
+      notification = JSON.parse(
+        Buffer.from(encodedData, "base64").toString("utf8"),
+      );
+    } catch (error) {
+      console.error("Invalid Google Play notification payload.", error);
+      return;
+    }
+
+    const subscriptionNotification =
+      notification.developerNotification?.subscriptionNotification;
+    const token = subscriptionNotification?.purchaseToken;
+    if (
+      notification.packageName !== playPackageName.value() ||
+      typeof token !== "string" ||
+      token.length === 0
+    ) {
+      return;
+    }
+
+    const db = admin.firestore();
+    const tokenRef = db.collection("play_subscription_tokens")
+      .doc(subscriptionTokenHash(token));
+    const tokenSnapshot = await tokenRef.get();
+    if (!tokenSnapshot.exists) return;
+
+    const uid = tokenSnapshot.data().uid;
+    const userSnapshot = await db.collection("users").doc(uid).get();
+    if (!userSnapshot.exists || userSnapshot.data().isDeactivated === true) {
+      return;
+    }
+
+    const playSubscription = await fetchPlaySubscription(token);
+    const entitlement = resolvePlaySubscription(playSubscription);
+    if (!entitlement.productId) {
+      console.error("Google Play notification did not match a supported plan.");
+      return;
+    }
+    await writePlaySubscription(uid, token, playSubscription);
+  },
+);
+
+function normalizeEmail(value) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function maskEmail(email) {
+  const [localPart, domain] = email.split("@");
+  return `${localPart[0]}***@${domain}`;
+}
+
+exports.requestPinRecoveryCode = onCall(
+  {secrets: [resendApiKey]},
+  async (request) => {
+    const uid = requireAuthenticatedUid(request);
+    const db = admin.firestore();
+    const userRef = db.collection("users").doc(uid);
+    const challengeRef = db.collection("pin_recovery_challenges").doc(uid);
+    const userSnapshot = await userRef.get();
+    if (!userSnapshot.exists) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Account data was not found.",
+      );
+    }
+
+    const userData = userSnapshot.data();
+    const requestedEmail = normalizeEmail(request.data?.email);
+    const email = normalizeEmail(
+      userData.pinRecoveryEmail || userData.email || requestedEmail,
+    );
+    if (!isValidEmail(email)) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Add a valid email address before recovering your PIN.",
+      );
+    }
+    const apiKey = resendApiKey.value();
+    const fromEmail = resendFromEmail.value().trim();
+    if (!apiKey || !fromEmail) {
+      throw new HttpsError(
+        "failed-precondition",
+        "PIN recovery email is not configured.",
+      );
+    }
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const salt = crypto.randomBytes(16).toString("hex");
+    const codeHash = crypto
+      .createHash("sha256")
+      .update(`${uid}:${salt}:${code}`)
+      .digest("hex");
+    const now = admin.firestore.Timestamp.now();
+    const requestId = crypto.randomUUID();
+
+    await db.runTransaction(async (transaction) => {
+      const [challengeSnapshot, currentUserSnapshot] = await Promise.all([
+        transaction.get(challengeRef),
+        transaction.get(userRef),
+      ]);
+      if (!currentUserSnapshot.exists) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Account data was not found.",
+        );
+      }
+
+      const currentUserData = currentUserSnapshot.data();
+      const currentEmail = normalizeEmail(
+        currentUserData.pinRecoveryEmail ||
+          currentUserData.email ||
+          requestedEmail,
+      );
+      if (currentEmail !== email) {
+        throw new HttpsError(
+          "failed-precondition",
+          "The profile email changed. Request a new recovery code.",
+        );
+      }
+
+      const lastSentAt = challengeSnapshot.data()?.lastSentAt;
+      if (
+        lastSentAt &&
+        now.toMillis() - lastSentAt.toMillis() < 60 * 1000
+      ) {
+        throw new HttpsError(
+          "resource-exhausted",
+          "Wait before requesting another recovery code.",
+        );
+      }
+
+      transaction.set(challengeRef, {
+        uid,
+        email,
+        codeHash,
+        salt,
+        requestId,
+        attempts: 0,
+        createdAt: now,
+        lastSentAt: now,
+        expiresAt: admin.firestore.Timestamp.fromMillis(
+          now.toMillis() + 10 * 60 * 1000,
+        ),
+      });
+    });
+
+    let response;
+    try {
+      response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [email],
+          subject: "Your Karobari Sathi PIN recovery code",
+          text: `Your PIN recovery code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`,
+          html: `<p>Your PIN recovery code is <strong>${code}</strong>.</p><p>It expires in 10 minutes. If you did not request this, ignore this email.</p>`,
+        }),
+      });
+    } catch (error) {
+      console.error("PIN recovery email request failed.", error);
+      response = null;
+    }
+
+    if (!response || !response.ok) {
+      const challengeSnapshot = await challengeRef.get();
+      if (challengeSnapshot.data()?.requestId === requestId) {
+        await challengeRef.delete();
+      }
+      if (response) {
+        console.error(
+          `PIN recovery email provider returned HTTP ${response.status}.`,
+        );
+      }
+      throw new HttpsError(
+        "unavailable",
+        "Could not send the PIN recovery email. Try again later.",
+      );
+    }
+
+    return {maskedEmail: maskEmail(email)};
+  },
+);
+
+exports.verifyPinRecoveryCode = onCall(async (request) => {
+  const uid = requireAuthenticatedUid(request);
+  const code = typeof request.data?.code === "string"
+    ? request.data.code.trim()
+    : "";
+  if (!/^\d{6}$/.test(code)) {
+    throw new HttpsError("invalid-argument", "Enter the 6-digit code.");
+  }
+
+  const db = admin.firestore();
+  const challengeRef = db.collection("pin_recovery_challenges").doc(uid);
+  const userRef = db.collection("users").doc(uid);
+  const now = admin.firestore.Timestamp.now();
+  const verified = await db.runTransaction(async (transaction) => {
+    const [challengeSnapshot, userSnapshot] = await Promise.all([
+      transaction.get(challengeRef),
+      transaction.get(userRef),
+    ]);
+    if (!challengeSnapshot.exists || !userSnapshot.exists) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Request a new PIN recovery code.",
+      );
+    }
+
+    const challenge = challengeSnapshot.data();
+    if (challenge.expiresAt.toMillis() <= now.toMillis()) {
+      transaction.delete(challengeRef);
+      return false;
+    }
+    if (challenge.attempts >= 5) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "Too many incorrect codes. Request a new code later.",
+      );
+    }
+
+    const codeHash = crypto
+      .createHash("sha256")
+      .update(`${uid}:${challenge.salt}:${code}`)
+      .digest("hex");
+    const expected = Buffer.from(challenge.codeHash, "hex");
+    const actual = Buffer.from(codeHash, "hex");
+    const matches =
+      expected.length === actual.length &&
+      crypto.timingSafeEqual(expected, actual);
+    if (!matches) {
+      transaction.update(challengeRef, {
+        attempts: admin.firestore.FieldValue.increment(1),
+      });
+      return false;
+    }
+
+    transaction.update(userRef, {
+      pinRecoveryEmail: challenge.email,
+      pinRecoveryEmailVerifiedAt: now,
+    });
+    transaction.delete(challengeRef);
+    return true;
+  });
+
+  if (!verified) {
+    throw new HttpsError(
+      "permission-denied",
+      "The recovery code is incorrect or expired.",
+    );
+  }
+  return {verified: true};
+});
 
 function accountDeletionDate(value) {
   if (value && typeof value.toDate === "function") return value.toDate();
@@ -218,6 +641,10 @@ async function deleteUserData(uid, deletionRequest) {
     });
     await batch.commit();
   }
+
+  await deleteQueryResults(
+    db.collection("play_subscription_tokens").where("uid", "==", uid),
+  );
 
   await deleteQueryResults(
     db.collectionGroup("workerWageMirrors")
@@ -479,62 +906,6 @@ async function removeWorkerWageMirror(db, senderUid, transactionId, mapping) {
   await batch.commit();
 }
 
-exports.aggregateShopReview = onDocumentWritten(
-  "public_shops/{shopId}/reviews/{userId}",
-  async (event) => {
-    const db = admin.firestore();
-    const shopRef = db.collection("public_shops").doc(event.params.shopId);
-    const reviewRef = shopRef.collection("reviews").doc(event.params.userId);
-    const stateRef = shopRef
-      .collection("_rating_state")
-      .doc(event.params.userId);
-
-    await db.runTransaction(async (transaction) => {
-      const [shopSnapshot, reviewSnapshot, stateSnapshot] = await Promise.all([
-        transaction.get(shopRef),
-        transaction.get(reviewRef),
-        transaction.get(stateRef),
-      ]);
-      if (!shopSnapshot.exists) return;
-
-      const previousRating = stateSnapshot.exists
-        ? Number(stateSnapshot.data().rating)
-        : null;
-      const currentValue = reviewSnapshot.exists
-        ? Number(reviewSnapshot.data().rating)
-        : null;
-      const currentRating =
-        Number.isInteger(currentValue) && currentValue >= 1 && currentValue <= 5
-          ? currentValue
-          : null;
-      if (previousRating === currentRating) return;
-
-      const shop = shopSnapshot.data();
-      const oldTotal = Number(shop.communityRatingTotal) || 0;
-      const oldCount = Number(shop.communityReviewCount) || 0;
-      const ratingTotal = Math.max(
-        0,
-        oldTotal - (previousRating || 0) + (currentRating || 0),
-      );
-      const reviewCount = Math.max(
-        0,
-        oldCount - (previousRating == null ? 0 : 1) +
-          (currentRating == null ? 0 : 1),
-      );
-
-      transaction.update(shopRef, {
-        communityRatingTotal: ratingTotal,
-        communityReviewCount: reviewCount,
-        communityRating: reviewCount > 0 ? ratingTotal / reviewCount : 0,
-      });
-      if (currentRating == null) {
-        if (stateSnapshot.exists) transaction.delete(stateRef);
-      } else {
-        transaction.set(stateRef, { rating: currentRating });
-      }
-    });
-  },
-);
 exports.syncWorkerAttendanceWage = onDocumentWritten(
   {
     document: "users/{senderUid}/transactions/{transactionId}",

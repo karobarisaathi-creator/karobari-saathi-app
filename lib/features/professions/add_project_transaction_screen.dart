@@ -1,3 +1,5 @@
+// lib/features/professions/add_project_transaction_screen.dart
+
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,8 @@ import 'package:account_app/core/models/transaction_model.dart' as model;
 import 'package:account_app/core/models/transaction_item_model.dart' as model;
 import 'package:account_app/core/models/profession_model.dart';
 import 'package:account_app/core/models/contract_model.dart';
+import 'package:account_app/core/models/account_model.dart';
+import 'package:account_app/core/utils/account_balance_utils.dart';
 import 'package:account_app/core/config/professions_config.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/widgets/image_selector_field.dart';
@@ -48,7 +52,7 @@ class _ItemEntry {
   final TextEditingController rateController = TextEditingController();
   final TextEditingController totalController = TextEditingController();
   final FocusNode descriptionFocusNode = FocusNode();
-  String? unit;
+  String? unit = 'عدد';
 
   void dispose() {
     descriptionController.dispose();
@@ -68,13 +72,38 @@ class _AddProjectTransactionScreenState
   final TextEditingController _dateInputController = TextEditingController();
   final List<_ItemEntry> _itemEntries = [];
   String? _selectedCategory;
-  String? _selectedType; // ہمیشہ آمدن یا خرچ کو ٹریک کریں
+  String? _selectedType;
   DateTime _selectedDate = DateTime.now();
   List<String> _allItemNames = [];
   bool _isLoading = false;
   String? _activeActionType;
-
   List<File> _billImages = [];
+
+  // ✨ نیا: نقد / ادھار
+  bool _isCredit = false;
+  Account? _selectedSupplier;
+  bool _didResolveSupplier = false;
+
+  // ✨ نیا: عام یونٹس
+  static const List<String> _commonUnits = [
+    'عدد',
+    'کلو',
+    'گرام',
+    'لیٹر',
+    'گز',
+    'فٹ',
+    'اسکوائر فٹ',
+    'رننگ فٹ',
+    'میٹر',
+    'من',
+    'درجن',
+    'بوری',
+    'ٹن',
+    'سیٹ',
+    'پیکٹ',
+    'جوڑی',
+    'طن',
+  ];
 
   @override
   void initState() {
@@ -84,6 +113,9 @@ class _AddProjectTransactionScreenState
       final t = widget.transactionToEdit!;
       _amountController.text = t.amount.toStringAsFixed(0);
       _selectedDate = t.date;
+
+      // ✨ نقد/ادھار موجودہ ٹرانزیکشن سے
+      _isCredit = t.pendingAmount > 0.01;
 
       // نوٹ: زمرہ سے قسم (آمدنی/خرچ) کا تعین کریں
       if (t.category.startsWith('INC:')) {
@@ -100,7 +132,7 @@ class _AddProjectTransactionScreenState
         _selectedCategory = null;
       } else if (t.category != 'دیگر') {
         _selectedCategory = t.category;
-        _selectedType = null; // صارف کو دوبارہ منتخب کرنا ہوگا
+        _selectedType = null;
       }
 
       _referenceNumberController.text = t.referenceNumber ?? '';
@@ -115,7 +147,7 @@ class _AddProjectTransactionScreenState
           entry.quantityController.text = item.quantity.toString();
           entry.rateController.text = item.rate.toStringAsFixed(0);
           entry.totalController.text = item.total.toStringAsFixed(0);
-          entry.unit = item.unit;
+          entry.unit = item.unit ?? 'عدد';
           _itemEntries.add(entry);
           _setupEntryListeners(entry);
         }
@@ -125,6 +157,7 @@ class _AddProjectTransactionScreenState
         entry.quantityController.text = t.quantity.toString();
         entry.rateController.text = t.amount.toStringAsFixed(0);
         entry.totalController.text = t.amount.toStringAsFixed(0);
+        entry.unit = 'عدد';
         _itemEntries.add(entry);
         _setupEntryListeners(entry);
       }
@@ -135,6 +168,21 @@ class _AddProjectTransactionScreenState
     _dateInputController.text = DateFormat('dd/MM/yy').format(_selectedDate);
     _setupDateListener();
     _loadItemNames();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didResolveSupplier) return;
+    _didResolveSupplier = true;
+    final transaction = widget.transactionToEdit;
+    if (transaction == null) return;
+    final database = Provider.of<DatabaseService>(context, listen: false);
+    final supplierTransaction =
+        database.getTransaction('${transaction.id}_supplier_credit');
+    if (supplierTransaction != null) {
+      _selectedSupplier = database.getAccount(supplierTransaction.accountId);
+    }
   }
 
   void _setupDateListener() {
@@ -262,12 +310,16 @@ class _AddProjectTransactionScreenState
     setState(() => _allItemNames = names.toList());
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // BUILD
+  // ═══════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
     final languageService = Provider.of<LanguageService>(context);
     final isUrdu = languageService.isUrdu;
     final fontFamily = isUrdu ? 'NooriNastaleeq' : '';
     final fontWeight = isUrdu ? FontWeight.bold : FontWeight.normal;
+
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
       appBar: ScreenAppBar(
@@ -338,6 +390,15 @@ class _AddProjectTransactionScreenState
                     isUrdu,
                     topPadding: 0),
                 const SizedBox(height: 6),
+
+                // ✨ نقد/ادھار ٹوگل
+                _buildCashCreditToggle(isUrdu, fontFamily),
+                if (widget.contract != null && _isCredit) ...[
+                  const SizedBox(height: 8),
+                  _buildSupplierSelector(isUrdu, fontFamily),
+                ],
+                const SizedBox(height: 8),
+
                 Row(
                   children: [
                     Expanded(
@@ -407,7 +468,7 @@ class _AddProjectTransactionScreenState
                   selectedFiles: _billImages,
                   onFilesChanged: (newList) =>
                       setState(() => _billImages = newList),
-                  maxTotal: 1,
+                  maxTotal: 5, // ✨ 1 → 5
                   isVertical: true,
                   isFullWidth: true,
                   aspectRatio: 3,
@@ -420,6 +481,134 @@ class _AddProjectTransactionScreenState
     );
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // ✨ نقد / ادھار ٹوگل
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildCashCreditToggle(bool isUrdu, String fontFamily) {
+    return Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: () => setState(() => _isCredit = false),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color:
+                    !_isCredit ? AppTheme.incomeColor : const Color(0xFFF3F4F6),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    PhosphorIcons.wallet(),
+                    size: 15,
+                    color: !_isCredit ? Colors.white : AppTheme.darkColor,
+                  ),
+                  const SizedBox(width: 6),
+                  UrduAwareText(
+                    isUrdu ? 'نقد' : 'Cash',
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: !_isCredit ? Colors.white : AppTheme.darkColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: InkWell(
+            onTap: () => setState(() => _isCredit = true),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color:
+                    _isCredit ? AppTheme.themeColor : const Color(0xFFF3F4F6),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    PhosphorIcons.receipt(),
+                    size: 15,
+                    color: _isCredit ? Colors.white : AppTheme.darkColor,
+                  ),
+                  const SizedBox(width: 6),
+                  UrduAwareText(
+                    isUrdu ? 'ادھار' : 'Credit',
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: _isCredit ? Colors.white : AppTheme.darkColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSupplierSelector(bool isUrdu, String fontFamily) {
+    final database = Provider.of<DatabaseService>(context, listen: false);
+    final suppliers = database.accounts
+        .where((account) =>
+            AccountBalanceUtils.isSupplierCategory(account.category))
+        .toList()
+      ..sort((first, second) =>
+          first.name.toLowerCase().compareTo(second.name.toLowerCase()));
+    if (_selectedSupplier != null &&
+        suppliers.every((account) => account.id != _selectedSupplier!.id)) {
+      suppliers.add(_selectedSupplier!);
+    }
+    return DropdownButtonFormField<String>(
+      value: suppliers.any((account) => account.id == _selectedSupplier?.id)
+          ? _selectedSupplier!.id
+          : null,
+      decoration: InputDecoration(
+        labelText: isUrdu ? 'سپلائر منتخب کریں *' : 'Select supplier *',
+        prefixIcon: const Icon(Icons.storefront_outlined),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      items: suppliers
+          .map(
+            (account) => DropdownMenuItem(
+              value: account.id,
+              child: Text(
+                account.name,
+                style: TextStyle(fontFamily: fontFamily),
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: (id) {
+        setState(() {
+          _selectedSupplier = id == null
+              ? null
+              : suppliers.firstWhere((account) => account.id == id);
+        });
+      },
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // Category selector (unchanged)
+  // ═══════════════════════════════════════════════════════════
   Widget _buildCategorySelector(
       bool isUrdu, String fontFamily, FontWeight fontWeight) {
     if (widget.contract != null) {
@@ -500,12 +689,10 @@ class _AddProjectTransactionScreenState
       );
     }
 
-    // ہمیشہ ماسٹر ریکارڈ سے زمرے حاصل کریں تاکہ وہی لسٹ ملے جو مینجمنٹ اسکرین پر ہے
     final db = Provider.of<DatabaseService>(context, listen: false);
     final profession = widget.profession!;
     final masterId = profession.parentId ?? profession.id;
     final masterProf = db.getProfession(masterId);
-
     final rawCategories = masterProf?.categories ?? profession.categories;
 
     List<String> filteredRaw = rawCategories.where((c) {
@@ -529,7 +716,6 @@ class _AddProjectTransactionScreenState
         .toSet()
         .toList();
 
-    // اگر لسٹ خالی ہو تو وہی ڈیفالٹ لسٹ دکھائیں جو مینجمنٹ اسکرین پر ہے
     if (cats.isEmpty) {
       cats = ProfessionsConfig.defaultCategories(
         ProfessionsConfig.categoryTypeFor(masterProf ?? profession),
@@ -586,16 +772,21 @@ class _AddProjectTransactionScreenState
     );
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // ✨ Item Row with Unit Dropdown
+  // ═══════════════════════════════════════════════════════════
   Widget _buildItemRow(
       int index, bool isUrdu, String fontFamily, FontWeight fontWeight) {
     final entry = _itemEntries[index];
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-          color: const Color(0xFFF5F7F9),
-          borderRadius: BorderRadius.circular(12)),
+        color: const Color(0xFFF5F7F9),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Column(
         children: [
+          // Row 1: تفصیل + یونٹ + تعداد
           Row(
             children: [
               Expanded(
@@ -647,7 +838,7 @@ class _AddProjectTransactionScreenState
                         color: AppTheme.darkColor,
                         fontFamily: fontFamily,
                         fontWeight: fontWeight,
-                        fontSize: 16),
+                        fontSize: 15),
                     decoration: _inputDecoration(
                         isUrdu ? 'تفصیل' : 'Description',
                         PhosphorIcons.note(),
@@ -655,52 +846,118 @@ class _AddProjectTransactionScreenState
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+
+              // ✨ یونٹ ڈراپ ڈاؤن
               Expanded(
-                  flex: 2,
-                  child: _buildSmallTextField(
-                      controller: entry.quantityController,
-                      label: entry.unit ?? (isUrdu ? 'تعداد' : 'Qty'),
-                      fontFamily: fontFamily,
-                      fontWeight: FontWeight.bold,
-                      isNumber: true)),
+                flex: 2,
+                child: DropdownButtonFormField<String>(
+                  value: entry.unit ?? 'عدد',
+                  isExpanded: true,
+                  isDense: true,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontFamily: fontFamily,
+                    color: AppTheme.darkColor,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                    fillColor: Colors.white,
+                    filled: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey[300]!),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey[300]!),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                          color: AppTheme.themeColor, width: 1.5),
+                    ),
+                  ),
+                  items: _commonUnits
+                      .map((u) => DropdownMenuItem(
+                            value: u,
+                            child: Text(
+                              u,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontFamily: fontFamily,
+                                color: AppTheme.darkColor,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => entry.unit = v);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+
+              // تعداد
+              Expanded(
+                flex: 2,
+                child: _buildSmallTextField(
+                  controller: entry.quantityController,
+                  label: isUrdu ? 'تعداد' : 'Qty',
+                  fontFamily: fontFamily,
+                  fontWeight: FontWeight.bold,
+                  isNumber: true,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
+          // Row 2: پلس + ریٹ + کل + مائنس
           Row(
             children: [
               IconButton(
-                  onPressed: _addNewItem,
-                  icon: Icon(PhosphorIcons.plusCircle(PhosphorIconsStyle.fill),
-                      color: AppTheme.themeColor, size: 28),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints()),
+                onPressed: _addNewItem,
+                icon: Icon(PhosphorIcons.plusCircle(PhosphorIconsStyle.fill),
+                    color: AppTheme.themeColor, size: 28),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+              ),
               const SizedBox(width: 12),
               Expanded(
-                  flex: 3,
-                  child: _buildSmallTextField(
-                      controller: entry.rateController,
-                      label: isUrdu ? 'ریٹ' : 'Rate',
-                      fontFamily: fontFamily,
-                      fontWeight: FontWeight.bold,
-                      isNumber: true,
-                      isCurrency: true)),
+                flex: 3,
+                child: _buildSmallTextField(
+                  controller: entry.rateController,
+                  label: isUrdu ? 'ریٹ' : 'Rate',
+                  fontFamily: fontFamily,
+                  fontWeight: FontWeight.bold,
+                  isNumber: true,
+                  isCurrency: true,
+                ),
+              ),
               const SizedBox(width: 8),
               Expanded(
-                  flex: 3,
-                  child: _buildSmallTextField(
-                      controller: entry.totalController,
-                      label: isUrdu ? 'کل' : 'Total',
-                      fontFamily: fontFamily,
-                      fontWeight: FontWeight.bold,
-                      isNumber: true,
-                      readOnly: true)),
+                flex: 3,
+                child: _buildSmallTextField(
+                  controller: entry.totalController,
+                  label: isUrdu ? 'کل' : 'Total',
+                  fontFamily: fontFamily,
+                  fontWeight: FontWeight.bold,
+                  isNumber: true,
+                  readOnly: true,
+                ),
+              ),
               if (_itemEntries.length > 1)
                 IconButton(
-                    icon: Icon(
-                        PhosphorIcons.minusCircle(PhosphorIconsStyle.fill),
-                        color: AppTheme.expenseColor),
-                    onPressed: () => _removeItem(index)),
+                  icon: Icon(PhosphorIcons.minusCircle(PhosphorIconsStyle.fill),
+                      color: AppTheme.expenseColor),
+                  onPressed: () => _removeItem(index),
+                ),
             ],
           ),
         ],
@@ -731,14 +988,15 @@ class _AddProjectTransactionScreenState
     );
   }
 
-  Widget _buildSmallTextField(
-      {required TextEditingController controller,
-      required String label,
-      required String fontFamily,
-      required FontWeight fontWeight,
-      bool isNumber = false,
-      bool isCurrency = false,
-      bool readOnly = false}) {
+  Widget _buildSmallTextField({
+    required TextEditingController controller,
+    required String label,
+    required String fontFamily,
+    required FontWeight fontWeight,
+    bool isNumber = false,
+    bool isCurrency = false,
+    bool readOnly = false,
+  }) {
     return TextFormField(
       controller: controller,
       keyboardType: (isNumber || isCurrency)
@@ -755,12 +1013,12 @@ class _AddProjectTransactionScreenState
       style: TextStyle(
           color: readOnly ? Colors.grey : AppTheme.darkColor,
           fontFamily: (isNumber || isCurrency) ? '' : fontFamily,
-          fontSize: 16,
+          fontSize: 15,
           fontWeight: fontWeight),
       decoration: InputDecoration(
         labelText: label,
         labelStyle: TextStyle(
-            fontFamily: fontFamily, color: Colors.grey.shade600, fontSize: 14),
+            fontFamily: fontFamily, color: Colors.grey.shade600, fontSize: 13),
         isDense: true,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -780,15 +1038,16 @@ class _AddProjectTransactionScreenState
     );
   }
 
-  Widget _buildTextField(
-      {required TextEditingController controller,
-      required String label,
-      bool isNumber = false,
-      bool isCurrency = false,
-      IconData? icon,
-      required String fontFamily,
-      required FontWeight fontWeight,
-      bool readOnly = false}) {
+  Widget _buildTextField({
+    required TextEditingController controller,
+    required String label,
+    bool isNumber = false,
+    bool isCurrency = false,
+    IconData? icon,
+    required String fontFamily,
+    required FontWeight fontWeight,
+    bool readOnly = false,
+  }) {
     return TextFormField(
       controller: controller,
       keyboardType: (isNumber || isCurrency)
@@ -803,7 +1062,7 @@ class _AddProjectTransactionScreenState
       style: TextStyle(
           color: AppTheme.darkColor,
           fontFamily: (isNumber || isCurrency) ? '' : fontFamily,
-          fontSize: 16,
+          fontSize: 15,
           fontWeight: fontWeight),
       decoration: InputDecoration(
         labelText: label,
@@ -874,6 +1133,9 @@ class _AddProjectTransactionScreenState
                 fontFamily: fontFamily)));
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // SAVE
+  // ═══════════════════════════════════════════════════════════
   Future<void> _saveTransaction(String type) async {
     final isUrdu = Provider.of<LanguageService>(context, listen: false).isUrdu;
     if (widget.contract == null && widget.profession?.isActive == false) {
@@ -898,6 +1160,15 @@ class _AddProjectTransactionScreenState
       );
       return;
     }
+    if (widget.contract != null && _isCredit && _selectedSupplier == null) {
+      AppToast.error(
+        context,
+        isUrdu
+            ? 'ادھار خرچ کے لیے سپلائر منتخب کریں'
+            : 'Select a supplier for a credit expense',
+      );
+      return;
+    }
 
     setState(() {
       _isLoading = true;
@@ -906,7 +1177,6 @@ class _AddProjectTransactionScreenState
     try {
       final db = Provider.of<DatabaseService>(context, listen: false);
 
-      // یقینی بنائیں کہ نوع سیٹ ہے
       _selectedType = type;
 
       List<model.TransactionItem> items = [];
@@ -933,7 +1203,8 @@ class _AddProjectTransactionScreenState
             DateTime.now().millisecondsSinceEpoch.toString(),
         accountId: 'default_account',
         amount: grandTotal,
-        pendingAmount: grandTotal,
+        // ✨ نقد = 0، ادھار = پوری رقم
+        pendingAmount: _isCredit ? grandTotal : 0,
         type: type,
         category: widget.contract != null
             ? 'EXP:${_selectedCategory ?? 'دیگر'}'
@@ -951,12 +1222,21 @@ class _AddProjectTransactionScreenState
         professionName: widget.profession?.name,
         contractId: widget.contract?.id,
         contractName: widget.contract?.title,
+        voiceNote: widget.transactionToEdit?.voiceNote,
       );
 
       if (widget.transactionToEdit != null) {
         await db.updateTransaction(transaction);
       } else {
         await db.addTransaction(transaction);
+      }
+      if (widget.contract != null) {
+        await _syncSupplierCreditTransaction(
+          db,
+          transaction,
+          mainDesc.isEmpty ? 'دیگر' : mainDesc,
+          grandTotal,
+        );
       }
       if (mounted) {
         Navigator.pop(context);
@@ -973,7 +1253,46 @@ class _AddProjectTransactionScreenState
     }
   }
 
+  Future<void> _syncSupplierCreditTransaction(
+    DatabaseService database,
+    model.Transaction expense,
+    String description,
+    double amount,
+  ) async {
+    final supplierTransactionId = '${expense.id}_supplier_credit';
+    final existing = database.getTransaction(supplierTransactionId);
+    if (!_isCredit || _selectedSupplier == null) {
+      if (existing != null) {
+        await database.deleteTransaction(supplierTransactionId);
+      }
+      return;
+    }
 
+    final supplierTransaction = model.Transaction(
+      id: supplierTransactionId,
+      accountId: _selectedSupplier!.id,
+      amount: amount,
+      type: 'income',
+      category: 'contract_supplier_credit',
+      description: '${widget.contract!.title}: $description',
+      date: _selectedDate,
+      receivedAmount: 0,
+      pendingAmount: amount,
+      paymentMethod: 'credit',
+      isPending: true,
+      createdAt: existing?.createdAt ?? expense.createdAt,
+      updatedAt: DateTime.now(),
+      referenceNumber:
+          '${model.Transaction.contractSupplierCreditReferencePrefix}${expense.id}',
+      contractId: widget.contract!.id,
+      contractName: widget.contract!.title,
+    );
+    if (existing == null) {
+      await database.addTransaction(supplierTransaction);
+    } else {
+      await database.updateTransaction(supplierTransaction);
+    }
+  }
 
   @override
   void dispose() {

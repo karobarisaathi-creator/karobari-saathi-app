@@ -90,18 +90,24 @@ class DatabaseService extends ChangeNotifier {
   // TRANSACTION OPERATIONS
   Future<bool> addTransaction(model.Transaction t) async {
     await _transactionService.addTransaction(t);
-    final stockSynced = await _syncTransactionStock(t);
+    final stockSynced = t.isQuickBill ? await _syncTransactionStock(t) : true;
     notifyListeners();
     _triggerSync();
     return stockSynced;
   }
 
-  Future<bool> syncTransactionToCloud(model.Transaction transaction) =>
-      _transactionService.syncTransactionToCloud(transaction);
+  Future<bool> syncTransactionToCloud(
+    model.Transaction transaction, {
+    Duration timeout = const Duration(seconds: 2),
+  }) =>
+      _transactionService.syncTransactionToCloud(transaction, timeout: timeout);
 
   Future<bool> updateTransaction(model.Transaction t) async {
+    final oldTransaction = _transactionService.getTransaction(t.id);
     await _transactionService.updateTransaction(t);
-    final stockSynced = await _syncTransactionStock(t);
+    final shouldSyncStock =
+        t.isQuickBill || oldTransaction?.isQuickBill == true;
+    final stockSynced = shouldSyncStock ? await _syncTransactionStock(t) : true;
     notifyListeners();
     _triggerSync();
     return stockSynced;
@@ -110,7 +116,7 @@ class DatabaseService extends ChangeNotifier {
   Future<void> deleteTransaction(String id) async {
     final transaction = _transactionService.getTransaction(id);
     await _transactionService.deleteTransaction(id);
-    if (transaction != null) {
+    if (transaction != null && transaction.isQuickBill) {
       await _syncTransactionStock(transaction, deleteTransaction: true);
     }
     notifyListeners();

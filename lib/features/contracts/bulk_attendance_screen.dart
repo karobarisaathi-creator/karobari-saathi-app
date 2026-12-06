@@ -25,6 +25,51 @@ class BulkAttendanceScreen extends StatefulWidget {
   State<BulkAttendanceScreen> createState() => _BulkAttendanceScreenState();
 }
 
+String _statusLabel(WorkerAttendanceStatus status, bool isUrdu) {
+  switch (status) {
+    case WorkerAttendanceStatus.present:
+      return isUrdu ? 'حاضر' : 'Present';
+    case WorkerAttendanceStatus.halfDay:
+      return isUrdu ? 'آدھا دن' : 'Half day';
+    case WorkerAttendanceStatus.paidLeave:
+      return isUrdu ? 'تنخواہ والی چھٹی' : 'Paid leave';
+    case WorkerAttendanceStatus.unpaidLeave:
+      return isUrdu ? 'بغیر تنخواہ چھٹی' : 'Unpaid leave';
+    case WorkerAttendanceStatus.absent:
+      return isUrdu ? 'غیر حاضر' : 'Absent';
+  }
+}
+
+IconData _statusIcon(WorkerAttendanceStatus status) {
+  switch (status) {
+    case WorkerAttendanceStatus.present:
+      return PhosphorIcons.checkCircle(PhosphorIconsStyle.fill);
+    case WorkerAttendanceStatus.halfDay:
+      return PhosphorIcons.clock(PhosphorIconsStyle.fill);
+    case WorkerAttendanceStatus.paidLeave:
+      return PhosphorIcons.sun(PhosphorIconsStyle.fill);
+    case WorkerAttendanceStatus.unpaidLeave:
+      return PhosphorIcons.prohibit(PhosphorIconsStyle.fill);
+    case WorkerAttendanceStatus.absent:
+      return PhosphorIcons.xCircle(PhosphorIconsStyle.fill);
+  }
+}
+
+Color _statusColor(WorkerAttendanceStatus status) {
+  switch (status) {
+    case WorkerAttendanceStatus.present:
+      return AppTheme.greenColor;
+    case WorkerAttendanceStatus.halfDay:
+      return AppTheme.verifiedGold;
+    case WorkerAttendanceStatus.paidLeave:
+      return Colors.blue;
+    case WorkerAttendanceStatus.unpaidLeave:
+      return Colors.orange;
+    case WorkerAttendanceStatus.absent:
+      return AppTheme.expenseColor;
+  }
+}
+
 class _BulkAttendanceScreenState extends State<BulkAttendanceScreen> {
   DateTime _selectedDate = DateTime.now();
   List<Account> _workers = [];
@@ -125,10 +170,18 @@ class _BulkAttendanceScreenState extends State<BulkAttendanceScreen> {
       for (final worker in _workers) {
         final status =
             _attendanceMap[worker.id] ?? WorkerAttendanceStatus.present;
+        final existing = payrollService.getAttendance(
+          worker.id,
+          _selectedDate,
+        );
         await payrollService.saveAttendance(
           workerId: worker.id,
           date: _selectedDate,
           status: status,
+          hoursWorked: existing?.hoursWorked ?? 0,
+          overtimeHours: existing?.overtimeHours ?? 0,
+          quantityProduced: existing?.quantityProduced ?? 0,
+          note: existing?.note ?? '',
           databaseService: dbService,
         );
       }
@@ -237,9 +290,6 @@ class _BulkAttendanceScreenState extends State<BulkAttendanceScreen> {
                               final worker = _workers[index];
                               final currentStatus = _attendanceMap[worker.id] ??
                                   WorkerAttendanceStatus.present;
-                              final isPresent = currentStatus ==
-                                  WorkerAttendanceStatus.present;
-
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.all(10),
@@ -271,43 +321,89 @@ class _BulkAttendanceScreenState extends State<BulkAttendanceScreen> {
                                       ),
                                     ),
                                     const SizedBox(width: 10),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        SizedBox(
-                                          width: 80,
-                                          child: AppButton(
-                                            text: isUrdu ? 'حاضر' : 'Present',
-                                            size: AppButtonSize.small,
-                                            variant: isPresent
-                                                ? AppButtonVariant.primary
-                                                : AppButtonVariant.outlined,
-                                            color: AppTheme.incomeColor,
-                                            onPressed: () => setState(() {
-                                              _attendanceMap[worker.id] =
-                                                  WorkerAttendanceStatus
-                                                      .present;
-                                            }),
+                                    SizedBox(
+                                      width: 140,
+                                      child: DropdownButtonFormField<
+                                          WorkerAttendanceStatus>(
+                                        initialValue: currentStatus,
+                                        dropdownColor: Colors.white,
+                                        borderRadius: BorderRadius.circular(16),
+                                        elevation: 6,
+                                        isExpanded: true,
+                                        icon: Icon(
+                                          PhosphorIcons.caretDown(),
+                                          color: AppTheme.themeColor,
+                                          size: 18,
+                                        ),
+                                        style: TextStyle(
+                                          color: AppTheme.darkColor,
+                                          fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                                          fontSize: 13,
+                                        ),
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 10,
+                                          ),
+                                          fillColor: Colors.white,
+                                          filled: true,
+                                          border: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            borderSide: BorderSide(color: Colors.grey[300]!),
+                                          ),
+                                          enabledBorder: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            borderSide: BorderSide(color: Colors.grey[300]!),
+                                          ),
+                                          focusedBorder: const OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.all(Radius.circular(12)),
+                                            borderSide:
+                                                BorderSide(color: AppTheme.themeColor, width: 1.5),
                                           ),
                                         ),
-                                        const SizedBox(width: 6),
-                                        SizedBox(
-                                          width: 85,
-                                          child: AppButton(
-                                            text:
-                                                isUrdu ? 'غیر حاضر' : 'Absent',
-                                            size: AppButtonSize.small,
-                                            variant: !isPresent
-                                                ? AppButtonVariant.primary
-                                                : AppButtonVariant.outlined,
-                                            color: AppTheme.expenseColor,
-                                            onPressed: () => setState(() {
+                                        items: WorkerAttendanceStatus.values
+                                            .map(
+                                              (status) => DropdownMenuItem(
+                                                value: status,
+                                                child: Row(
+                                                  children: [
+                                                    Icon(
+                                                      _statusIcon(status),
+                                                      size: 16,
+                                                      color: _statusColor(status),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Expanded(
+                                                      child: UrduAwareText(
+                                                        _statusLabel(status, isUrdu),
+                                                        style: TextStyle(
+                                                          fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                                                          fontSize: 12.5,
+                                                          fontWeight: FontWeight.bold,
+                                                          color: AppTheme.darkColor,
+                                                        ),
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            )
+                                            .toList(),
+                                        onChanged: (status) {
+                                          if (status != null) {
+                                            setState(() {
                                               _attendanceMap[worker.id] =
-                                                  WorkerAttendanceStatus.absent;
-                                            }),
-                                          ),
-                                        ),
-                                      ],
+                                                  status;
+                                            });
+                                          }
+                                        },
+                                      ),
                                     ),
                                   ],
                                 ),
