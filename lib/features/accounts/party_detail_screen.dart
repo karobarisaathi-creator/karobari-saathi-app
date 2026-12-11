@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'dart:ui' as ui;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/services/contract_service.dart';
@@ -21,7 +22,6 @@ import 'package:account_app/core/widgets/profile_info_widget.dart';
 import 'package:account_app/core/widgets/profile_update_dialog.dart';
 import 'package:account_app/core/widgets/search_sort_bar.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
-import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/widgets/item_rate_history_card_widget.dart';
 import 'package:account_app/features/accounts/add_transaction_screen.dart';
 import 'package:account_app/features/accounts/sms_invitation_screen.dart';
@@ -126,6 +126,7 @@ class _PartyCombinedScreenState extends State<PartyCombinedScreen>
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
     final dbService = Provider.of<DatabaseService>(context, listen: false);
     final currentParty = dbService.getAccount(widget.party.id) ?? widget.party;
+    final topPadding = MediaQuery.of(context).padding.top;
 
     return Directionality(
       textDirection: isUrdu ? ui.TextDirection.rtl : ui.TextDirection.ltr,
@@ -137,104 +138,144 @@ class _PartyCombinedScreenState extends State<PartyCombinedScreen>
           }
         },
         child: Scaffold(
-          backgroundColor: AppTheme.backgroundColor,
-          appBar: ScreenAppBar(
-            title: isUrdu ? 'کھاتہ تفصیل' : 'Account Detail',
-            isUrdu: isUrdu,
-            actions: [
-              IconButton(
-                icon: Icon(
-                  _showSearch
-                      ? PhosphorIcons.x()
-                      : PhosphorIcons.magnifyingGlass(),
-                ),
-                onPressed: () {
-                  setState(() {
-                    _showSearch = !_showSearch;
-                    if (!_showSearch) {
-                      _searchController.clear();
-                      _searchQuery = '';
-                    }
-                  });
-                },
-              ),
-            ],
-          ),
+          backgroundColor: AppTheme.headerCardBg,
           body: Column(
             children: [
-              // ═══════════════════════════════════════════
-              // SHARED DARK HEADER (Radius 15 کے ساتھ)
-              // ═══════════════════════════════════════════
-              _CombinedHeader(
-                party: currentParty,
-                isReadOnly: widget.isReadOnly,
-                isUrdu: isUrdu,
-                fontFamily: fontFamily,
-                onRefresh: () {
-                  _checkForUpdate();
-                  setState(() {});
-                },
-                showSearch: _showSearch,
-                onToggleSearch: () {
-                  setState(() {
-                    _showSearch = !_showSearch;
-                    if (!_showSearch) {
-                      _searchController.clear();
-                      _searchQuery = '';
-                    }
-                  });
-                },
-                remoteProfileMap: _remoteProfileMap,
-                tabController: _tabController,
-              ),
-
-              // ═══════════════════════════════════════════
-              // SEARCH BAR (ٹیب کے نیچے Conditional)
-              // ═══════════════════════════════════════════
-              AnimatedSize(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeInOut,
-                child: _showSearch
-                    ? Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                        child: SearchSortBar(
-                          controller: _searchController,
-                          hintText: isUrdu ? 'تلاش کریں...' : 'Search...',
-                          onSearchChanged: (v) =>
-                              setState(() => _searchQuery = v),
-                          onSortToggled: () =>
-                              setState(() => _isAscending = !_isAscending),
-                          isAscending: _isAscending,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-
-              // ═══════════════════════════════════════════
-              // TAB CONTENT
-              // ═══════════════════════════════════════════
-              Expanded(
-                child: TabBarView(
-                  controller: _tabController,
+              // 1. Top Edge-to-Edge Header
+              Container(
+                color: AppTheme.headerCardBg,
+                padding: EdgeInsets.fromLTRB(12, topPadding + 4, 12, 10),
+                child: Column(
                   children: [
-                    // ═══ Tab 1: لین دین ═══
-                    _TransactionsTab(
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: IconButtonTheme(
+                        data: AppBarIconButtonTheme.forHeader(onDark: true),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.arrow_back_rounded),
+                              onPressed: () {
+                                AppShellScreen.switchTab(1);
+                                Navigator.pop(context);
+                              },
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: UrduAwareText(
+                                isUrdu ? 'کھاتہ تفصیل' : 'Account Detail',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: fontFamily,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                _showSearch
+                                    ? PhosphorIcons.x()
+                                    : PhosphorIcons.magnifyingGlass(),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _showSearch = !_showSearch;
+                                  if (!_showSearch) {
+                                    _searchController.clear();
+                                    _searchQuery = '';
+                                  }
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    _CombinedHeader(
                       party: currentParty,
                       isReadOnly: widget.isReadOnly,
-                      highlightTransactionId: widget.highlightTransactionId,
-                      searchQuery: _searchQuery,
-                      isAscending: _isAscending,
                       isUrdu: isUrdu,
                       fontFamily: fontFamily,
-                    ),
-
-                    // ═══ Tab 2: تجزیہ ═══
-                    _AnalysisTab(
-                      party: currentParty,
-                      isUrdu: isUrdu,
-                      fontFamily: fontFamily,
+                      onRefresh: () {
+                        _checkForUpdate();
+                        setState(() {});
+                      },
+                      remoteProfileMap: _remoteProfileMap,
                     ),
                   ],
+                ),
+              ),
+
+              // 2. Bottom Content Body with Rounded Top Corners overlapping header
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: _tabController.index == 0
+                        ? Colors.white
+                        : AppTheme.backgroundColor,
+                    borderRadius:
+                        const BorderRadius.vertical(top: Radius.circular(24)),
+                  ),
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 4),
+                      // Tabs
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: _CombinedTabs(
+                          party: currentParty,
+                          isUrdu: isUrdu,
+                          fontFamily: fontFamily,
+                          tabController: _tabController,
+                        ),
+                      ),
+                      // Search Bar (Conditional)
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 250),
+                        curve: Curves.easeInOut,
+                        child: _showSearch
+                            ? Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                                child: SearchSortBar(
+                                  controller: _searchController,
+                                  hintText:
+                                      isUrdu ? 'تلاش کریں...' : 'Search...',
+                                  onSearchChanged: (v) =>
+                                      setState(() => _searchQuery = v),
+                                  onSortToggled: () => setState(
+                                      () => _isAscending = !_isAscending),
+                                  isAscending: _isAscending,
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      // Tab Content
+                      Expanded(
+                        child: TabBarView(
+                          controller: _tabController,
+                          children: [
+                            _TransactionsTab(
+                              party: currentParty,
+                              isReadOnly: widget.isReadOnly,
+                              highlightTransactionId:
+                                  widget.highlightTransactionId,
+                              searchQuery: _searchQuery,
+                              isAscending: _isAscending,
+                              isUrdu: isUrdu,
+                              fontFamily: fontFamily,
+                            ),
+                            _AnalysisTab(
+                              party: currentParty,
+                              isUrdu: isUrdu,
+                              fontFamily: fontFamily,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -254,10 +295,7 @@ class _CombinedHeader extends StatelessWidget {
   final bool isUrdu;
   final String? fontFamily;
   final VoidCallback onRefresh;
-  final bool showSearch;
-  final VoidCallback onToggleSearch;
   final Map<String, String>? remoteProfileMap;
-  final TabController tabController;
 
   const _CombinedHeader({
     required this.party,
@@ -265,10 +303,7 @@ class _CombinedHeader extends StatelessWidget {
     required this.isUrdu,
     required this.fontFamily,
     required this.onRefresh,
-    required this.showSearch,
-    required this.onToggleSearch,
     this.remoteProfileMap,
-    required this.tabController,
   });
 
   @override
@@ -318,251 +353,106 @@ class _CombinedHeader extends StatelessWidget {
                     (remoteProf.isNotEmpty || localProf.isNotEmpty)) ||
                 (remoteAddress.isNotEmpty && remoteAddress != localAddress));
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Top Slate Gradient Card (With generous top padding for Profile Picture & Name)
-            Container(
-              margin: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppTheme.slateColor, AppTheme.verifiedGold],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(16)),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppTheme.slateColor.withValues(alpha: 0.25),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ProfileInfoWidget(
+                name: party.name,
+                phone: party.phone,
+                profileImage: party.profileImage,
+                category: displaySubtitle,
+                address: party.address,
+                isLarge: false,
+                isCategoryInline: true,
+                isVerticalCategory: false,
+                textColor: Colors.white,
+                subtitleColor: Colors.white70,
+                categoryColor: Colors.white,
+                customSize: 42,
+                borderRadius: 8,
+                phoneVerticalSpacing: 6.0,
+                hasUpdate: hasUpdate,
+                onAvatarTap: (hasUpdate && remoteProfileMap != null)
+                    ? () {
+                        ProfileUpdateDialog.show(
+                          context,
+                          party: party,
+                          remoteProfile: remoteProfileMap!,
+                          onUpdated: onRefresh,
+                        );
+                      }
+                    : null,
               ),
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
-                  child: Column(
-                    children: [
-                      // Profile Info
-                      ProfileInfoWidget(
-                        name: party.name,
-                        phone: party.phone,
-                        profileImage: party.profileImage,
-                        category: displaySubtitle,
-                        address: party.address,
-                        isLarge: false,
-                        isCategoryInline: true,
-                        isVerticalCategory: false,
-                        textColor: Colors.white,
-                        subtitleColor: Colors.white70,
-                        categoryColor: Colors.white,
-                        customSize: 42,
-                        borderRadius: 8,
-                        phoneVerticalSpacing: 6.0,
-                        hasUpdate: hasUpdate,
-                        onAvatarTap: (hasUpdate && remoteProfileMap != null)
-                            ? () {
-                                ProfileUpdateDialog.show(
-                                  context,
-                                  party: party,
-                                  remoteProfile: remoteProfileMap!,
-                                  onUpdated: onRefresh,
-                                );
-                              }
-                            : null,
-                      ),
-
-                      const SizedBox(height: 10),
-
-                      // ═══ Stats Row (Credit | Debit | Balance) ═══
-                      Row(
-                        children: [
-                          _buildStatItem(
-                            isUrdu ? 'جمع' : 'Credit',
-                            totalCredit,
-                            AppTheme.incomeColor,
-                            PhosphorIcons.arrowDownLeft(),
-                          ),
-                          _buildStatDivider(),
-                          _buildStatItem(
-                            isUrdu ? 'بنام' : 'Debit',
-                            totalDebit,
-                            AppTheme.expenseColor,
-                            PhosphorIcons.arrowUpRight(),
-                          ),
-                          _buildStatDivider(),
-                          _buildStatItem(
-                            isUrdu
-                                ? (isSettled
-                                    ? 'حساب صاف'
-                                    : (isReceivable ? 'لینے ہیں' : 'دینے ہیں'))
-                                : (isSettled
-                                    ? 'Settled'
-                                    : (isReceivable
-                                        ? 'Receivable'
-                                        : 'Payable')),
-                            currentBalance.abs(),
-                            isReceivable
-                                ? AppTheme.incomeColor
-                                : AppTheme.expenseColor,
-                            isReceivable
-                                ? PhosphorIcons.arrowDownLeft()
-                                : PhosphorIcons.arrowUpRight(),
-                            isBold: true,
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 10),
-
-                      // ═══ Action Buttons (Call | Remind | Settle) ═══
-                      Row(
-                        children: [
-                          _buildActionButton(
-                            icon: PhosphorIcons.phone(),
-                            label: isUrdu ? 'کال' : 'Call',
-                            onTap: () => _onCall(context),
-                          ),
-                          const SizedBox(width: 6),
-                          _buildActionButton(
-                            icon: PhosphorIcons.bell(),
-                            label: isUrdu ? 'یاد دہانی' : 'Remind',
-                            onTap: () => _onRemind(context),
-                          ),
-                          if (!isReadOnly) ...[
-                            const SizedBox(width: 6),
-                            _buildActionButton(
-                              icon: settlementType == 'income'
-                                  ? PhosphorIcons.arrowDownLeft()
-                                  : PhosphorIcons.arrowUpRight(),
-                              label: settlementType == 'income'
-                                  ? (isUrdu ? 'وصولی' : 'Receive')
-                                  : (isUrdu ? 'ادائیگی' : 'Pay'),
-                              onTap: () => _onSettlement(
-                                context,
-                                settlementType,
-                                currentBalance.abs(),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-            // ═══ Bottom White Card Section for Button Tabs (Matching ContractDetailScreen Design) ═══
-            Container(
-              margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: AppTheme.lightColor,
-                borderRadius:
-                    const BorderRadius.vertical(bottom: Radius.circular(16)),
-                border: Border.all(color: const Color(0xFFD1D5DB), width: 1.2),
-              ),
-              child: Row(
+              const SizedBox(height: 8),
+              Row(
                 children: [
-                  // Tab 0: Transactions ("لین دین")
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        tabController.animateTo(0);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          color: tabController.index == 0
-                              ? AppTheme.slateColor
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            UrduAwareText(
-                              isUrdu ? 'لین دین' : 'Transactions',
-                              style: TextStyle(
-                                fontFamily: fontFamily,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: tabController.index == 0
-                                    ? Colors.white
-                                    : AppTheme.darkColor,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: tabController.index == 0
-                                    ? Colors.white.withValues(alpha: 0.3)
-                                    : AppTheme.slateColor
-                                        .withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: UrduAwareText(
-                                '${allTx.length}',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: tabController.index == 0
-                                      ? Colors.white
-                                      : AppTheme.slateColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  _buildStatItem(
+                    isUrdu ? 'جمع' : 'Credit',
+                    totalCredit,
+                    AppTheme.incomeColor,
+                    PhosphorIcons.arrowDownLeft(),
                   ),
-                  const SizedBox(width: 4),
-                  // Tab 1: Tools & History ("ٹولز اور ہسٹری")
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        tabController.animateTo(1);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: BoxDecoration(
-                          color: tabController.index == 1
-                              ? AppTheme.slateColor
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            UrduAwareText(
-                              isUrdu ? 'ٹولز اور ہسٹری' : 'Tools & History',
-                              style: TextStyle(
-                                fontFamily: fontFamily,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: tabController.index == 1
-                                    ? Colors.white
-                                    : AppTheme.darkColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  _buildStatDivider(),
+                  _buildStatItem(
+                    isUrdu ? 'بنام' : 'Debit',
+                    totalDebit,
+                    AppTheme.expenseColor,
+                    PhosphorIcons.arrowUpRight(),
+                  ),
+                  _buildStatDivider(),
+                  _buildStatItem(
+                    isUrdu
+                        ? (isSettled
+                            ? 'حساب صاف'
+                            : (isReceivable ? 'لینے ہیں' : 'دینے ہیں'))
+                        : (isSettled
+                            ? 'Settled'
+                            : (isReceivable ? 'Receivable' : 'Payable')),
+                    currentBalance.abs(),
+                    isReceivable ? AppTheme.incomeColor : AppTheme.expenseColor,
+                    isReceivable
+                        ? PhosphorIcons.arrowDownLeft()
+                        : PhosphorIcons.arrowUpRight(),
+                    isBold: true,
                   ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _buildActionButton(
+                    icon: PhosphorIcons.phone(),
+                    label: isUrdu ? 'کال' : 'Call',
+                    onTap: () => _onCall(context),
+                  ),
+                  const SizedBox(width: 6),
+                  _buildActionButton(
+                    icon: PhosphorIcons.bell(),
+                    label: isUrdu ? 'یاد دہانی' : 'Remind',
+                    onTap: () => _onRemind(context),
+                  ),
+                  if (!isReadOnly) ...[
+                    const SizedBox(width: 6),
+                    _buildActionButton(
+                      icon: settlementType == 'income'
+                          ? PhosphorIcons.arrowDownLeft()
+                          : PhosphorIcons.arrowUpRight(),
+                      label: settlementType == 'income'
+                          ? (isUrdu ? 'وصولی' : 'Receive')
+                          : (isUrdu ? 'ادائیگی' : 'Pay'),
+                      onTap: () => _onSettlement(
+                        context,
+                        settlementType,
+                        currentBalance.abs(),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
         );
       },
     );
@@ -600,7 +490,7 @@ class _CombinedHeader extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 11, color: color),
+              Icon(icon, size: 11, color: Colors.white),
               const SizedBox(width: 3),
               Flexible(
                 child: FittedBox(
@@ -660,7 +550,6 @@ class _CombinedHeader extends StatelessWidget {
     );
   }
 
-  // ═══ Actions ═══
   Future<void> _onCall(BuildContext context) async {
     final phone = party.phone.trim();
     if (phone.isEmpty) {
@@ -714,6 +603,131 @@ class _CombinedHeader extends StatelessWidget {
   }
 }
 
+class _CombinedTabs extends StatelessWidget {
+  final Account party;
+  final bool isUrdu;
+  final String? fontFamily;
+  final TabController tabController;
+
+  const _CombinedTabs({
+    required this.party,
+    required this.isUrdu,
+    required this.fontFamily,
+    required this.tabController,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<DatabaseService>(
+      builder: (context, dbService, _) {
+        final allTx = dbService
+            .getAllTransactions()
+            .where((t) => t.accountId == party.id)
+            .toList();
+
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => tabController.animateTo(0),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: tabController.index == 0
+                              ? AppTheme.headerCardBg
+                              : Colors.grey.shade100,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            UrduAwareText(
+                              isUrdu ? 'لین دین' : 'Transactions',
+                              style: TextStyle(
+                                fontFamily: fontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: tabController.index == 0
+                                    ? Colors.white
+                                    : AppTheme.darkColor,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: tabController.index == 0
+                                    ? Colors.white.withValues(alpha: 0.3)
+                                    : AppTheme.headerCardBg
+                                        .withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: UrduAwareText(
+                                '${allTx.length}',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: tabController.index == 0
+                                      ? Colors.white
+                                      : AppTheme.headerCardBg,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => tabController.animateTo(1),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: tabController.index == 1
+                              ? AppTheme.headerCardBg
+                              : Colors.grey.shade100,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            UrduAwareText(
+                              isUrdu ? 'ٹولز اور ہسٹری' : 'Tools & History',
+                              style: TextStyle(
+                                fontFamily: fontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: tabController.index == 1
+                                    ? Colors.white
+                                    : AppTheme.darkColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Divider(height: 1, thickness: 1, color: Colors.grey.shade200),
+          ],
+        );
+      },
+    );
+  }
+}
+
 // ═══════════════════════════════════════════════════════════
 // TAB 1: لین دین
 // ═══════════════════════════════════════════════════════════
@@ -748,6 +762,7 @@ class _TransactionsTabState extends State<_TransactionsTab> {
   String? _highlightId;
   bool _isFabVisible = true;
   final Set<String> _expandedCycleIds = {};
+  final Set<String> _updatingPartyLedgerIds = {};
 
   @override
   void initState() {
@@ -836,7 +851,7 @@ class _TransactionsTabState extends State<_TransactionsTab> {
           : _compareTransactions(b, a));
 
     return Container(
-      color: AppTheme.backgroundColor,
+      color: Colors.transparent,
       child: Stack(
         children: [
           Column(
@@ -873,18 +888,14 @@ class _TransactionsTabState extends State<_TransactionsTab> {
                     MaterialPageRoute(
                       builder: (_) => AddTransactionScreen(
                         account: widget.party,
-                        fixedTransactionType:
-                            widget.party.isWorkerAccount ? 'expense' : null,
-                        mode: widget.party.isWorkerAccount
-                            ? AddTransactionMode.workerWagePayment
-                            : AddTransactionMode.standard,
+                        mode: AddTransactionMode.standard,
                       ),
                     ),
                   );
                   if (!mounted) return;
                   _load();
                 },
-                backgroundColor: AppTheme.slateColor,
+                backgroundColor: AppTheme.headerCardBg,
                 shape: const CircleBorder(),
                 elevation: 4,
                 child: const Icon(
@@ -902,7 +913,7 @@ class _TransactionsTabState extends State<_TransactionsTab> {
   // ═══ List Labels ═══
   Widget _buildListLabels() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
@@ -998,6 +1009,17 @@ class _TransactionsTabState extends State<_TransactionsTab> {
     DateTime? cycleStart;
 
     for (var tx in chronological) {
+      if (tx.partyLedgerSide == model.Transaction.partyLedgerPending) {
+        cycles.add({
+          'id': 'pending-${tx.id}',
+          'transactions': <model.Transaction>[tx],
+          'isSettled': false,
+          'totalCredit': 0.0,
+          'totalDebit': 0.0,
+        });
+        continue;
+      }
+
       cycleStart ??= tx.date;
       currentCycleTxs.add(tx);
       final columns = AccountBalanceUtils.transactionColumns(tx);
@@ -1045,6 +1067,18 @@ class _TransactionsTabState extends State<_TransactionsTab> {
       }
     }
     if (!widget.isAscending) display = display.reversed.toList();
+    final pendingDisplays = <Map<String, dynamic>>[];
+    final regularDisplays = <Map<String, dynamic>>[];
+    for (final cycle in display) {
+      final cycleTransactions =
+          (cycle['display'] as List).whereType<model.Transaction>();
+      final isPending = cycleTransactions.any(
+        (transaction) =>
+            transaction.partyLedgerSide == model.Transaction.partyLedgerPending,
+      );
+      (isPending ? pendingDisplays : regularDisplays).add(cycle);
+    }
+    display = [...pendingDisplays, ...regularDisplays];
 
     return NotificationListener<UserScrollNotification>(
       onNotification: (n) {
@@ -1296,6 +1330,8 @@ class _TransactionsTabState extends State<_TransactionsTab> {
 
   Widget _buildTransactionItem(model.Transaction t, double runningBalance) {
     final isHighlighted = _highlightId == t.id;
+    final isPendingPartyLedgerSide =
+        t.partyLedgerSide == model.Transaction.partyLedgerPending;
     final columns = AccountBalanceUtils.transactionColumns(t);
     final contractName = t.contractName?.isNotEmpty == true
         ? t.contractName
@@ -1317,10 +1353,12 @@ class _TransactionsTabState extends State<_TransactionsTab> {
             },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 500),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
         color: isHighlighted
             ? AppTheme.themeColor.withValues(alpha: 0.15)
-            : Colors.white,
+            : isPendingPartyLedgerSide
+                ? const Color(0xFFF1F3F5)
+                : Colors.white,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1411,42 +1449,120 @@ class _TransactionsTabState extends State<_TransactionsTab> {
             ),
             Expanded(
               flex: 2,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: UrduAwareText(
-                  columns.debit > 0
-                      ? Formatters.formatAmount(columns.debit)
-                      : "-",
-                  style: const TextStyle(
-                    color: AppTheme.expenseColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
+              child:
+                  t.partyLedgerSide == model.Transaction.partyLedgerPending &&
+                          !widget.isReadOnly
+                      ? _buildPartyLedgerSideButton(
+                          t,
+                          model.Transaction.partyLedgerBanam,
+                        )
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: UrduAwareText(
+                            columns.debit > 0
+                                ? Formatters.formatAmount(columns.debit)
+                                : "-",
+                            style: const TextStyle(
+                              color: AppTheme.expenseColor,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
             ),
             Expanded(
               flex: 2,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: UrduAwareText(
-                  columns.credit > 0
-                      ? Formatters.formatAmount(columns.credit)
-                      : "-",
-                  style: const TextStyle(
-                    color: AppTheme.incomeColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
+              child:
+                  t.partyLedgerSide == model.Transaction.partyLedgerPending &&
+                          !widget.isReadOnly
+                      ? _buildPartyLedgerSideButton(
+                          t,
+                          model.Transaction.partyLedgerJama,
+                        )
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: UrduAwareText(
+                            columns.credit > 0
+                                ? Formatters.formatAmount(columns.credit)
+                                : "-",
+                            style: const TextStyle(
+                              color: AppTheme.incomeColor,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildPartyLedgerSideButton(
+    model.Transaction transaction,
+    String side,
+  ) {
+    final isJama = side == model.Transaction.partyLedgerJama;
+    return TextButton(
+      onPressed: _updatingPartyLedgerIds.contains(transaction.id)
+          ? null
+          : () => _setPartyLedgerSide(transaction, side),
+      style: TextButton.styleFrom(
+        backgroundColor: Colors.white,
+        foregroundColor: isJama ? AppTheme.incomeColor : AppTheme.expenseColor,
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        side: BorderSide(
+          color: (isJama ? AppTheme.incomeColor : AppTheme.expenseColor)
+              .withValues(alpha: 0.7),
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      child: UrduAwareText(
+        widget.isUrdu
+            ? (isJama ? 'جمع' : 'بنام')
+            : (isJama ? 'Credit' : 'Debit'),
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
+  Future<void> _setPartyLedgerSide(
+    model.Transaction transaction,
+    String side,
+  ) async {
+    if (_updatingPartyLedgerIds.contains(transaction.id)) return;
+    setState(() => _updatingPartyLedgerIds.add(transaction.id));
+    try {
+      await _dbService.updateTransaction(
+        transaction.copyWith(
+          partyLedgerSide: side,
+          updatedAt: DateTime.now(),
+        ),
+      );
+    } catch (error, stackTrace) {
+      debugPrint('Could not update party ledger side: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        AppToast.error(
+          context,
+          widget.isUrdu
+              ? 'جمع/بنام محفوظ نہیں ہو سکا'
+              : 'Could not save Debit/Credit',
+          subtitle: error.toString(),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingPartyLedgerIds.remove(transaction.id));
+      }
+    }
   }
 
   Widget _buildEmptyState() {

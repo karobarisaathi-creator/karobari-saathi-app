@@ -56,11 +56,7 @@ class _LoginScreenState extends State<LoginScreen> {
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [AppTheme.slateColor, AppTheme.verifiedGold],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: AppTheme.primaryColor,
         ),
         child: SafeArea(
           child: Center(
@@ -211,7 +207,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               prefixIcon: Icon(
                                 PhosphorIcons.phoneCall(),
-                                color: AppTheme.slateColor,
+                                color: AppTheme.primaryColor,
                               ),
                               filled: true,
                               fillColor: Colors.grey.shade50,
@@ -228,7 +224,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
                                 borderSide: const BorderSide(
-                                    color: AppTheme.verifiedGold, width: 2),
+                                    color: AppTheme.primaryColor, width: 2),
                               ),
                               errorStyle: TextStyle(fontFamily: fontFamily),
                               contentPadding: const EdgeInsets.symmetric(
@@ -294,7 +290,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                           ),
                                           prefixIcon: Icon(
                                             PhosphorIcons.key(),
-                                            color: AppTheme.verifiedGold,
+                                            color: AppTheme.primaryColor,
                                           ),
                                           filled: true,
                                           fillColor: Colors.grey.shade50,
@@ -308,7 +304,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                             borderRadius:
                                                 BorderRadius.circular(12),
                                             borderSide: const BorderSide(
-                                                color: AppTheme.verifiedGold,
+                                                color: AppTheme.primaryColor,
                                                 width: 2),
                                           ),
                                           errorStyle:
@@ -338,7 +334,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ? 'کوڈ دوبارہ بھیجیں ($_resendSecondsRemaining)'
                                         : 'Resend code ($_resendSecondsRemaining)',
                                     style: TextStyle(
-                                      color: AppTheme.verifiedGold,
+                                      color: AppTheme.primaryColor,
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       fontFamily: fontFamily,
@@ -364,7 +360,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ? 'نمبر تبدیل کریں'
                                         : 'Change number',
                                     style: TextStyle(
-                                      color: AppTheme.verifiedGold,
+                                      color: AppTheme.primaryColor,
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       fontFamily: fontFamily,
@@ -401,7 +397,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ],
                             isFullWidth: true,
                             size: AppButtonSize.large,
-                            color: AppTheme.verifiedGold,
+                            color: AppTheme.primaryColor,
                           ),
 
                         ],

@@ -191,7 +191,7 @@ class _MainBottomNavBarState extends State<MainBottomNavBar> {
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
     final bottomPadding = MediaQuery.of(context).padding.bottom;
 
-    final statusColor = _isOffline ? AppTheme.redColor : AppTheme.greenColor;
+    final statusColor = _isOffline ? Colors.black : AppTheme.incomeColor;
 
     return Container(
       padding: EdgeInsets.only(bottom: bottomPadding),

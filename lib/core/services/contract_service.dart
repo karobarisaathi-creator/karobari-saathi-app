@@ -255,12 +255,18 @@ class ContractService extends ChangeNotifier {
     }
   }
 
-  Account? _findWorkerAccount(DatabaseService databaseService, String name) {
-    final normalizedName = name.trim().toLowerCase();
+  Account _requireWorkerAccount(
+    DatabaseService databaseService,
+    String workerId,
+  ) {
     for (final account in databaseService.accounts) {
-      if (account.name.trim().toLowerCase() == normalizedName) return account;
+      if (account.id == workerId &&
+          account.isWorkerAccount &&
+          account.isActive) {
+        return account;
+      }
     }
-    return null;
+    throw StateError('Select an active worker account.');
   }
 
   Transaction _clientTransaction(
@@ -570,10 +576,10 @@ class ContractService extends ChangeNotifier {
 
   Future<void> addLaborPayment({
     required String contractId,
-    required String workerName,
+    required String workerId,
     required double amount,
     required String note,
-    DatabaseService? databaseService,
+    required DatabaseService databaseService,
   }) async {
     await _ensureInitialized();
     _validatePaymentAmount(amount);
@@ -582,29 +588,40 @@ class ContractService extends ChangeNotifier {
       throw StateError(
           'Labor payments are only allowed for active incoming contracts.');
     }
+    final worker = _requireWorkerAccount(databaseService, workerId);
     final now = DateTime.now();
     final newLaborPayment = ContractLaborPayment(
       id: _uuid.v4(),
-      workerName: workerName,
+      workerName: worker.name,
       amount: amount,
       date: now,
       note: note.isNotEmpty ? note : 'Worker Wage',
+      workerId: worker.id,
     );
-    await updateContract(contract
-        .copyWith(laborPayments: [...contract.laborPayments, newLaborPayment]));
-    if (databaseService != null) {
-      final account = _findWorkerAccount(databaseService, workerName);
-      if (account != null) {
-        await databaseService.addTransaction(
-            _laborTransaction(contract, newLaborPayment, account.id));
+    final transaction = _laborTransaction(contract, newLaborPayment, worker.id);
+    await databaseService.addTransaction(transaction);
+    try {
+      await updateContract(
+        contract.copyWith(
+          laborPayments: [...contract.laborPayments, newLaborPayment],
+        ),
+      );
+    } catch (error) {
+      try {
+        await databaseService.deleteTransaction(transaction.id);
+      } catch (rollbackError) {
+        throw StateError(
+          'Could not save labor payment ($error) or roll back its worker-ledger transaction ($rollbackError).',
+        );
       }
+      rethrow;
     }
   }
 
   Future<void> editLaborPayment({
     required String contractId,
     required String paymentId,
-    required String workerName,
+    required String workerId,
     required double amount,
     required String note,
     required DatabaseService databaseService,
@@ -616,37 +633,49 @@ class ContractService extends ChangeNotifier {
     if (oldPayment == null) {
       throw StateError('Labor payment not found: $paymentId');
     }
-    final account = _findWorkerAccount(databaseService, workerName);
+    final worker = _requireWorkerAccount(databaseService, workerId);
     final transactionId = 'labor_${contract.id}_$paymentId';
     final oldTransaction = databaseService.getTransaction(transactionId);
-    final accountId = account?.id ?? oldTransaction?.accountId;
     final updatedPayments = contract.laborPayments.map((p) {
       if (p.id == paymentId) {
         return ContractLaborPayment(
           id: p.id,
-          workerName: workerName,
+          workerName: worker.name,
           amount: amount,
           date: p.date,
           note: note,
-          workerId: p.workerId,
+          workerId: worker.id,
           workerPayrollPaymentId: p.workerPayrollPaymentId,
         );
       }
       return p;
     }).toList();
-    await updateContract(contract.copyWith(laborPayments: updatedPayments));
-    if (accountId != null) {
-      final transaction = _laborTransaction(
-        contract,
-        updatedPayments.firstWhere((payment) => payment.id == paymentId),
-        accountId,
-        existing: oldTransaction,
-      );
-      if (oldTransaction == null) {
-        await databaseService.addTransaction(transaction);
-      } else {
-        await databaseService.updateTransaction(transaction);
+    final transaction = _laborTransaction(
+      contract,
+      updatedPayments.firstWhere((payment) => payment.id == paymentId),
+      worker.id,
+      existing: oldTransaction,
+    );
+    if (oldTransaction == null) {
+      await databaseService.addTransaction(transaction);
+    } else {
+      await databaseService.updateTransaction(transaction);
+    }
+    try {
+      await updateContract(contract.copyWith(laborPayments: updatedPayments));
+    } catch (error) {
+      try {
+        if (oldTransaction == null) {
+          await databaseService.deleteTransaction(transactionId);
+        } else {
+          await databaseService.updateTransaction(oldTransaction);
+        }
+      } catch (rollbackError) {
+        throw StateError(
+          'Could not update labor payment ($error) or restore its worker-ledger transaction ($rollbackError).',
+        );
       }
+      rethrow;
     }
   }
 

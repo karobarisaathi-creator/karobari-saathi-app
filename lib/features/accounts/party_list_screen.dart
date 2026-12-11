@@ -66,7 +66,7 @@ class _PartyListScreenState extends State<PartyListScreen> {
         showBackButton: false,
         actions: [
           IconButton(
-            icon: Icon(PhosphorIcons.plusCircle(), size: 26),
+            icon: const Icon(Icons.add_rounded, size: 20),
             onPressed: () {
               Navigator.push(
                 context,
@@ -75,7 +75,6 @@ class _PartyListScreenState extends State<PartyListScreen> {
             },
             tooltip: isUrdu ? 'پارٹی شامل کریں' : 'Add Party',
           ),
-          const SizedBox(width: 8),
         ],
       ),
       body: _isLoading

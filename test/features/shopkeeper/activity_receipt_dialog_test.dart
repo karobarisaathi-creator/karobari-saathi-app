@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/notification_model.dart';
+import 'package:account_app/core/models/transaction_item_model.dart';
+import 'package:account_app/core/models/transaction_model.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/widgets/profile_info_widget.dart';
 import 'package:account_app/core/widgets/receipt_paper_wrapper.dart';
@@ -28,6 +31,71 @@ void main() {
   });
 
   group('ActivityReceiptDialog Widget tests', () {
+    testWidgets('renders local transactions in the activity receipt style',
+        (WidgetTester tester) async {
+      final date = DateTime(2026, 12, 8, 10);
+      final account = Account(
+        id: 'customer-1',
+        name: 'Ali Customer',
+        phone: '03001234567',
+        accountType: 'customer',
+        initialBalance: 0,
+        balanceType: 'debit',
+        balance: 0,
+        createdAt: date,
+        updatedAt: date,
+      );
+      final transaction = Transaction(
+        id: 'profession-transaction-1',
+        accountId: account.id,
+        amount: 1500,
+        type: 'income',
+        category: 'INC:Sales',
+        description: 'Wheat sale',
+        date: date,
+        referenceNumber: 'PROF-1500',
+        items: [
+          TransactionItem(
+            description: 'Wheat',
+            quantity: 2,
+            rate: 750,
+            total: 1500,
+            unit: 'kg',
+          ),
+        ],
+        createdAt: date,
+        updatedAt: date,
+      );
+      var editTapped = false;
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<LanguageService>(
+          create: (_) => LanguageService(),
+          child: MaterialApp(
+            home: Scaffold(
+              body: ActivityReceiptDialog(
+                transaction: transaction,
+                account: account,
+                isUrdu: true,
+                onEdit: () => editTapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('سرگرمی رسید'), findsOneWidget);
+      expect(find.text('Ali Customer'), findsOneWidget);
+      expect(find.text('PROF-1500'), findsOneWidget);
+      expect(find.text('Wheat'), findsOneWidget);
+      expect(find.text('کھاتے میں شامل کریں'), findsNothing);
+      expect(find.text('ترمیم'), findsOneWidget);
+
+      await tester.tap(find.text('ترمیم'));
+      expect(editTapped, isTrue);
+    });
+
     testWidgets('renders receipt dialog with profile info widget and receipt header',
         (WidgetTester tester) async {
       final notification = AppNotification(

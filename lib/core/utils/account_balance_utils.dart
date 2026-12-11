@@ -89,6 +89,15 @@ class AccountBalanceUtils {
   }
 
   static AccountTransactionColumns transactionColumns(Transaction transaction) {
+    switch (transaction.partyLedgerSide) {
+      case Transaction.partyLedgerPending:
+        return const AccountTransactionColumns(debit: 0, credit: 0);
+      case Transaction.partyLedgerJama:
+        return AccountTransactionColumns(debit: 0, credit: transaction.amount);
+      case Transaction.partyLedgerBanam:
+        return AccountTransactionColumns(debit: transaction.amount, credit: 0);
+    }
+
     final isIncome = transaction.type == 'income';
     final subtotal =
         transaction.subtotal > 0 ? transaction.subtotal : transaction.amount;

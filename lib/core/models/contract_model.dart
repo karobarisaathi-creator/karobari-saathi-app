@@ -145,6 +145,8 @@ class ContractModel {
   final DateTime? dueDate;
   final double advanceAmount;
   final String terms;
+  final String siteAddress;
+  final bool includesMaterial;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -168,6 +170,8 @@ class ContractModel {
     this.dueDate,
     this.advanceAmount = 0,
     this.terms = '',
+    this.siteAddress = '',
+    this.includesMaterial = false,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -221,6 +225,8 @@ class ContractModel {
     bool clearDueDate = false,
     double? advanceAmount,
     String? terms,
+    String? siteAddress,
+    bool? includesMaterial,
     DateTime? updatedAt,
   }) =>
       ContractModel(
@@ -244,6 +250,8 @@ class ContractModel {
         dueDate: clearDueDate ? null : (dueDate ?? this.dueDate),
         advanceAmount: advanceAmount ?? this.advanceAmount,
         terms: terms ?? this.terms,
+        siteAddress: siteAddress ?? this.siteAddress,
+        includesMaterial: includesMaterial ?? this.includesMaterial,
         createdAt: createdAt,
         updatedAt: updatedAt ?? DateTime.now(),
       );
@@ -268,6 +276,8 @@ class ContractModel {
         'dueDate': dueDate?.millisecondsSinceEpoch,
         'advanceAmount': advanceAmount,
         'terms': terms,
+        'siteAddress': siteAddress,
+        'includesMaterial': includesMaterial,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -320,6 +330,10 @@ class ContractModel {
             : null,
         advanceAmount: (map['advanceAmount'] as num?)?.toDouble() ?? 0,
         terms: map['terms'] as String? ?? '',
+        siteAddress: map['siteAddress']?.toString() ?? '',
+        includesMaterial: map['includesMaterial'] == true ||
+            map['includesMaterial'] == 1 ||
+            map['includesMaterial'] == 'true',
         createdAt: map['createdAt'] != null
             ? (DateTime.tryParse(map['createdAt'].toString()) ?? DateTime.now())
             : DateTime.now(),

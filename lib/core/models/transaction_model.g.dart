@@ -47,13 +47,14 @@ class TransactionAdapter extends TypeAdapter<Transaction> {
       customerPhone: fields[27] as String?,
       contractId: fields[28] as String?,
       contractName: fields[29] as String?,
+      partyLedgerSide: fields[30] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, Transaction obj) {
     writer
-      ..writeByte(30)
+      ..writeByte(31)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -113,7 +114,9 @@ class TransactionAdapter extends TypeAdapter<Transaction> {
       ..writeByte(28)
       ..write(obj.contractId)
       ..writeByte(29)
-      ..write(obj.contractName);
+      ..write(obj.contractName)
+      ..writeByte(30)
+      ..write(obj.partyLedgerSide);
   }
 
   @override

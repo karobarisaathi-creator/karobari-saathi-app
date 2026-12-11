@@ -202,7 +202,6 @@ class MyApp extends StatelessWidget {
             debugShowCheckedModeBanner: false,
             // Theme Configuration
             theme: AppTheme.lightTheme,
-            darkTheme: AppTheme.darkTheme,
             themeMode: themeService.themeMode,
 
             // Localization Configuration
@@ -483,11 +482,7 @@ class _AppWrapperState extends State<AppWrapper> with WidgetsBindingObserver {
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [AppTheme.slateColor, AppTheme.verifiedGold],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: AppTheme.primaryColor,
         ),
         child: Stack(
           fit: StackFit.expand,

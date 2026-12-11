@@ -1,7 +1,9 @@
 // lib/features/contracts/contract_detail_screen.dart
 
 import 'package:account_app/features/accounts/add_transaction_screen.dart';
+import 'package:account_app/features/contracts/contract_labor_payment_dialog.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
@@ -35,28 +37,34 @@ class ContractDetailScreen extends StatefulWidget {
   State<ContractDetailScreen> createState() => _ContractDetailScreenState();
 }
 
-class _ContractDetailScreenState extends State<ContractDetailScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _ContractDetailScreenState extends State<ContractDetailScreen> {
+  // ٹیب انڈیکس (0: قسطیں، 1: مزدوری، 2: خرچ)
+  int _currentTab = 0;
+  bool _isMoneyFlowExpanded = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 3, vsync: this);
-    _tabController.addListener(() {
-      if (mounted) setState(() {});
-    });
-    _tabController.animation?.addListener(() {
-      if (mounted) setState(() {});
-    });
+  Future<void> _shareContractPdf(
+      ContractModel contract, DatabaseService dbService, bool isUrdu) async {
+    try {
+      await PdfService().shareContractStatement(
+        contract: contract,
+        expenses: dbService.transactions
+            .where((t) => t.contractId == contract.id && t.type == 'expense')
+            .toList(),
+        isUrdu: isUrdu,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      AppToast.error(
+        context,
+        isUrdu ? 'PDF شیئر نہیں ہو سکی' : 'Could not share PDF',
+        subtitle: error.toString(),
+      );
+    }
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
+  // ═══════════════════════════════════════════════════════════
+  // موجودہ ڈائلاگ/فنکشنز — برقرار
+  // ═══════════════════════════════════════════════════════════
   Future<void> _manageContractExpenseCategories(
     BuildContext context,
     DatabaseService db,
@@ -172,9 +180,6 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     }
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // قسط کا ڈائلاگ
-  // ═══════════════════════════════════════════════════════════
   void _showAddPaymentDialog(
     BuildContext context,
     ContractModel contract,
@@ -209,7 +214,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     }
 
     final amountController =
-        TextEditingController(text: paymentToEdit.amount.toString());
+        TextEditingController(text: paymentToEdit.amount.round().toString());
     final noteController = TextEditingController(text: paymentToEdit.note);
     final databaseService =
         Provider.of<DatabaseService>(context, listen: false);
@@ -316,11 +321,10 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
                     borderRadius: BorderRadius.circular(12)),
               ),
               onPressed: () async {
-                final amount = Formatters.tryParseAmount(
-                        amountController.text.trim(),
-                        allowDecimals: true) ??
-                    double.tryParse(amountController.text.trim()) ??
-                    0.0;
+                final amount =
+                    Formatters.tryParseAmount(amountController.text.trim())
+                            ?.roundToDouble() ??
+                        0.0;
                 if (amount <= 0) {
                   AppToast.warning(context,
                       isUrdu ? 'درست رقم درج کریں' : 'Enter a valid amount');
@@ -469,92 +473,103 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     );
   }
 
+  void _showTermsDialog(
+      BuildContext context, String terms, bool isUrdu, String? fontFamily) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.lightColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Icon(PhosphorIcons.scroll(), color: AppTheme.themeColor, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: UrduAwareText(
+                isUrdu ? 'شرائط و ضوابط' : 'Terms & Conditions',
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  color: AppTheme.darkColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: UrduAwareText(
+            terms,
+            style: TextStyle(fontFamily: fontFamily, fontSize: 13, height: 1.5),
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.themeColor,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () => Navigator.pop(ctx),
+            child: UrduAwareText(isUrdu ? 'بند کریں' : 'Close',
+                style: TextStyle(
+                    fontFamily: fontFamily, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showLaborPaymentDialog(
     ContractModel contract,
     bool isUrdu, {
     ContractLaborPayment? paymentToEdit,
   }) async {
-    final workerController =
-        TextEditingController(text: paymentToEdit?.workerName ?? '');
-    final amountController =
-        TextEditingController(text: paymentToEdit?.amount.toString() ?? '');
-    final noteController =
-        TextEditingController(text: paymentToEdit?.note ?? '');
-    final result = await showDialog<bool>(
+    final database = Provider.of<DatabaseService>(context, listen: false);
+    final workerAccounts = database.accounts
+        .where((account) => account.isActive && account.isWorkerAccount)
+        .toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    Account? selectedWorker;
+    for (final account in workerAccounts) {
+      if (account.id == paymentToEdit?.workerId ||
+          account.name.trim().toLowerCase() ==
+              paymentToEdit?.workerName.trim().toLowerCase()) {
+        selectedWorker = account;
+        break;
+      }
+    }
+    final draft = await showDialog<ContractLaborPaymentDraft>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: UrduAwareText(
-          paymentToEdit == null
-              ? (isUrdu ? 'مزدوری درج کریں' : 'Record labor payment')
-              : (isUrdu ? 'مزدوری میں ترمیم' : 'Edit labor payment'),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _dialogField(
-              controller: workerController,
-              label: isUrdu ? 'مزدور کا نام' : 'Worker name',
-            ),
-            const SizedBox(height: 10),
-            _dialogField(
-              controller: amountController,
-              label: isUrdu ? 'رقم' : 'Amount',
-              isNumber: true,
-            ),
-            const SizedBox(height: 10),
-            _dialogField(
-              controller: noteController,
-              label: isUrdu ? 'نوٹ' : 'Note',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: UrduAwareText(isUrdu ? 'محفوظ کریں' : 'Save'),
-          ),
-        ],
+      builder: (_) => ContractLaborPaymentDialog(
+        isUrdu: isUrdu,
+        isEditing: paymentToEdit != null,
+        workerAccounts: workerAccounts,
+        initialWorker: selectedWorker,
+        initialWorkerName: paymentToEdit?.workerName ?? '',
+        initialAmount: paymentToEdit?.amount,
+        initialNote: paymentToEdit?.note ?? '',
       ),
     );
-    if (result != true || !mounted) {
-      workerController.dispose();
-      amountController.dispose();
-      noteController.dispose();
-      return;
-    }
-
-    final amount = Formatters.tryParseAmount(
-          amountController.text.trim(),
-          allowDecimals: true,
-        ) ??
-        double.tryParse(amountController.text.trim()) ??
-        0;
-    final workerName = workerController.text.trim();
+    if (draft == null || !mounted) return;
     try {
-      if (workerName.isEmpty || !amount.isFinite || amount <= 0) {
-        throw ArgumentError('Enter a worker name and a valid amount.');
-      }
       final service = Provider.of<ContractService>(context, listen: false);
-      final database = Provider.of<DatabaseService>(context, listen: false);
       if (paymentToEdit == null) {
         await service.addLaborPayment(
           contractId: contract.id,
-          workerName: workerName,
-          amount: amount,
-          note: noteController.text.trim(),
+          workerId: draft.worker.id,
+          amount: draft.amount,
+          note: draft.note,
           databaseService: database,
         );
       } else {
         await service.editLaborPayment(
           contractId: contract.id,
           paymentId: paymentToEdit.id,
-          workerName: workerName,
-          amount: amount,
-          note: noteController.text.trim(),
+          workerId: draft.worker.id,
+          amount: draft.amount,
+          note: draft.note,
           databaseService: database,
         );
       }
@@ -572,10 +587,6 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
           subtitle: error.toString(),
         );
       }
-    } finally {
-      workerController.dispose();
-      amountController.dispose();
-      noteController.dispose();
     }
   }
 
@@ -936,6 +947,17 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
                                                 : null,
                                           ),
                                         ),
+                                        if (m.amount > 0)
+                                          Text(
+                                            Formatters.formatAmountWithCurrency(
+                                                m.amount),
+                                            textDirection: TextDirection.ltr,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                              color: AppTheme.themeColor,
+                                            ),
+                                          ),
                                         if (m.description.isNotEmpty)
                                           UrduAwareText(
                                             m.description,
@@ -976,10 +998,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     );
   }
 
-  String _fmtNum(double v) {
-    if (v == v.roundToDouble()) return v.toInt().toString();
-    return v.toString();
-  }
+  String _fmtNum(double v) => v.round().toString();
 
   Widget _dialogField({
     required TextEditingController controller,
@@ -988,9 +1007,9 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
   }) {
     return TextField(
       controller: controller,
-      keyboardType: isNumber
-          ? const TextInputType.numberWithOptions(decimal: true)
-          : TextInputType.text,
+      keyboardType: isNumber ? TextInputType.number : TextInputType.text,
+      inputFormatters:
+          isNumber ? [FilteringTextInputFormatter.digitsOnly] : null,
       style: const TextStyle(color: AppTheme.darkColor, fontSize: 13.5),
       decoration: InputDecoration(
         labelText: label,
@@ -1022,7 +1041,9 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     String? fontFamily,
   ) {
     final amountController = TextEditingController(
-      text: contract.totalAmount > 0 ? contract.totalAmount.toString() : '',
+      text: contract.totalAmount > 0
+          ? contract.totalAmount.round().toString()
+          : '',
     );
     showDialog(
       context: context,
@@ -1081,11 +1102,10 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
                   borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () async {
-              final amount = Formatters.tryParseAmount(
-                      amountController.text.trim(),
-                      allowDecimals: true) ??
-                  double.tryParse(amountController.text.trim()) ??
-                  0.0;
+              final amount =
+                  Formatters.tryParseAmount(amountController.text.trim())
+                          ?.roundToDouble() ??
+                      0.0;
               if (amount <= 0) {
                 AppToast.warning(
                   context,
@@ -1103,12 +1123,21 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
                 return;
               }
               try {
+                final databaseService =
+                    Provider.of<DatabaseService>(context, listen: false);
                 await contractService.updateContract(
                   contract.copyWith(
                     totalAmount: amount,
                     isOpenAmount: false,
                   ),
+                  databaseService: databaseService,
                 );
+                // کلاؤڈ سنک ناکام ہو تو بھی رقم مقامی طور پر محفوظ ہے
+                try {
+                  await databaseService.syncWithFirebase();
+                } catch (error) {
+                  debugPrint('Sync after finalize failed: $error');
+                }
               } catch (error) {
                 if (!context.mounted) return;
                 AppToast.error(
@@ -1140,12 +1169,16 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     );
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // BUILD — نیا کمانڈ سینٹر
+  // ═══════════════════════════════════════════════════════════
   @override
   Widget build(BuildContext context) {
     final languageService = Provider.of<LanguageService>(context);
     final isUrdu = languageService.isUrdu;
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
     final contractService = Provider.of<ContractService>(context);
+    final topPadding = MediaQuery.of(context).padding.top;
 
     final contract = contractService.contracts.firstWhere(
       (c) => c.id == widget.contractId,
@@ -1171,10 +1204,6 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
       );
     }
 
-    final progress = contract.totalAmount > 0
-        ? (contract.totalPaid / contract.totalAmount).clamp(0.0, 1.0)
-        : 0.0;
-
     final dbService = Provider.of<DatabaseService>(context);
     final contractExpenseTransactions = dbService.transactions
         .where((transaction) =>
@@ -1192,10 +1221,9 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
       (total, transaction) => total + transaction.amount,
     );
     final actualCosts = contract.totalLaborPaid + contractExpenses;
-    final estimatedProfit = contract.totalAmount - actualCosts;
-    final cashProfit = contract.netProfit - contractExpenses;
-    final budgetUsage =
-        contract.totalAmount > 0 ? actualCosts / contract.totalAmount : 0.0;
+    final cashProfit =
+        contract.isIncoming ? contract.totalPaid - actualCosts : null;
+
     Account? partyAccount;
     if (contract.partyId.isNotEmpty) {
       partyAccount = dbService.getAccount(contract.partyId);
@@ -1213,1119 +1241,1596 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     return Directionality(
       textDirection: languageService.textDirection,
       child: Scaffold(
-        backgroundColor: AppTheme.backgroundColor,
-        appBar: ScreenAppBar(
-          title: contract.title,
-          isUrdu: isUrdu,
-          actions: [
-            IconButton(
-              tooltip: isUrdu ? 'ٹھیکہ PDF شیئر کریں' : 'Share contract PDF',
-              icon: Icon(
-                PhosphorIcons.shareNetwork(),
-                color: AppTheme.themeColor,
-              ),
-              onPressed: () async {
-                try {
-                  await PdfService().shareContractStatement(
-                    contract: contract,
-                    expenses: contractExpenseTransactions,
-                    isUrdu: isUrdu,
-                  );
-                } catch (error) {
-                  if (!context.mounted) return;
-                  AppToast.error(
-                    context,
-                    isUrdu ? 'PDF شیئر نہیں ہو سکی' : 'Could not share PDF',
-                    subtitle: error.toString(),
-                  );
-                }
-              },
-            ),
-            if (contract.documents.isNotEmpty)
-              IconButton(
-                tooltip: isUrdu ? 'معاہدے کی تصاویر' : 'Contract documents',
-                icon: const Icon(Icons.attach_file_rounded,
-                    color: AppTheme.themeColor),
-                onPressed: () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ContractDocumentsScreen(
-                      contractTitle: contract.title,
-                      contractId: contract.id,
-                      documents: contract.documents,
-                      isUrdu: isUrdu,
-                    ),
-                  ),
-                ),
-              ),
-            PopupMenuButton<String>(
-              icon: Icon(
-                PhosphorIcons.dotsThreeVertical(),
-                color: AppTheme.darkColor,
-              ),
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-              onSelected: (value) {
-                if (value == 'edit') {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          AddEditContractScreen(contractToEdit: contract),
-                    ),
-                  );
-                } else if (value == 'finalize') {
-                  _showFinalizeAmountDialog(
-                    context,
-                    contract,
-                    contractService,
-                    isUrdu,
-                    fontFamily,
-                  );
-                } else if (value == 'categories') {
-                  _manageContractExpenseCategories(context, dbService, isUrdu);
-                } else if (value == 'terms') {
-                  showDialog(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: AppTheme.lightColor,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20)),
-                      title: UrduAwareText(
-                          isUrdu ? 'شرائط و ضوابط' : 'Terms & Conditions'),
-                      content: SingleChildScrollView(
-                        child: UrduAwareText(
-                          contract.terms,
-                          style:
-                              TextStyle(fontFamily: fontFamily, fontSize: 13),
-                        ),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: UrduAwareText(isUrdu ? 'بند کریں' : 'Close'),
-                        ),
-                      ],
-                    ),
-                  );
-                } else if (value == 'delete') {
-                  showDialog(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      title: UrduAwareText(
-                        isUrdu ? 'ٹھیکہ حذف کریں؟' : 'Delete contract?',
-                        style: const TextStyle(color: AppTheme.darkColor),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: UrduAwareText(
-                            isUrdu ? 'نہیں' : 'No',
-                            style:
-                                const TextStyle(color: AppTheme.textSecondary),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () async {
-                            try {
-                              await contractService.deleteContract(
-                                contract.id,
-                                databaseService: dbService,
-                              );
-                            } catch (error) {
-                              if (!context.mounted) return;
-                              AppToast.error(
-                                context,
-                                isUrdu
-                                    ? 'ٹھیکہ حذف نہیں ہو سکا'
-                                    : 'Could not delete contract',
-                                subtitle: error.toString(),
-                              );
-                              return;
-                            }
-                            String? syncError;
-                            try {
-                              await dbService.syncWithFirebase();
-                            } catch (error) {
-                              syncError = error.toString();
-                            }
-                            String? documentCleanupError;
-                            final documentService = ContractDocumentService();
-                            for (final document in contract.documents) {
-                              try {
-                                await documentService.deleteDocument(document);
-                              } catch (error) {
-                                documentCleanupError ??= error.toString();
-                              }
-                            }
-                            if (!context.mounted || !ctx.mounted) return;
-                            Navigator.pop(ctx);
-                            Navigator.pop(context);
-                            if (syncError != null) {
-                              AppToast.warning(
-                                context,
-                                isUrdu
-                                    ? 'ٹھیکہ آلہ سے حذف ہوا؛ کلاؤڈ سنک ناکام رہی'
-                                    : 'Contract deleted locally; cloud sync failed',
-                                subtitle: syncError,
-                              );
-                            } else if (documentCleanupError == null) {
-                              AppToast.success(
-                                context,
-                                isUrdu
-                                    ? 'ٹھیکہ حذف کر دیا گیا'
-                                    : 'Contract deleted',
-                              );
-                            } else {
-                              AppToast.warning(
-                                context,
-                                isUrdu
-                                    ? 'ٹھیکہ حذف ہو گیا مگر کچھ تصاویر کلاؤڈ سے حذف نہیں ہو سکیں'
-                                    : 'Contract deleted, but some cloud images could not be removed',
-                                subtitle: documentCleanupError,
-                              );
-                            }
-                          },
-                          child: UrduAwareText(
-                            isUrdu ? 'ہاں' : 'Yes',
-                            style:
-                                const TextStyle(color: AppTheme.expenseColor),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: 'edit',
-                  child: Row(
-                    children: [
-                      Icon(PhosphorIcons.pencilSimple(),
-                          size: 18, color: AppTheme.themeColor),
-                      const SizedBox(width: 10),
-                      UrduAwareText(
-                        isUrdu ? 'ترمیم کریں' : 'Edit',
-                        style: TextStyle(
-                          fontFamily: fontFamily,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.darkColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (contract.isOpenAmount)
-                  PopupMenuItem(
-                    value: 'finalize',
-                    child: Row(
-                      children: [
-                        Icon(PhosphorIcons.checkCircle(),
-                            size: 18, color: AppTheme.incomeColor),
-                        const SizedBox(width: 10),
-                        UrduAwareText(
-                          isUrdu ? 'حتمی رقم طے کریں' : 'Finalize Amount',
-                          style: TextStyle(
-                            fontFamily: fontFamily,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.darkColor,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                PopupMenuItem(
-                  value: 'categories',
-                  child: Row(
-                    children: [
-                      Icon(PhosphorIcons.gear(),
-                          size: 18, color: AppTheme.themeColor),
-                      const SizedBox(width: 10),
-                      UrduAwareText(
-                        isUrdu ? 'خرچ کے زمرے' : 'Expense Categories',
-                        style: TextStyle(
-                          fontFamily: fontFamily,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.darkColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (contract.terms.isNotEmpty)
-                  PopupMenuItem(
-                    value: 'terms',
-                    child: Row(
-                      children: [
-                        Icon(PhosphorIcons.scroll(),
-                            size: 18, color: AppTheme.themeColor),
-                        const SizedBox(width: 10),
-                        UrduAwareText(
-                          isUrdu ? 'شرائط و ضوابط' : 'Terms',
-                          style: TextStyle(
-                            fontFamily: fontFamily,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.darkColor,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                PopupMenuItem(
-                  value: 'delete',
-                  child: Row(
-                    children: [
-                      Icon(PhosphorIcons.trash(),
-                          size: 18, color: AppTheme.expenseColor),
-                      const SizedBox(width: 10),
-                      UrduAwareText(
-                        isUrdu ? 'حذف کریں' : 'Delete',
-                        style: TextStyle(
-                          fontFamily: fontFamily,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.expenseColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // ═══ سالڈ گولڈ خلاصہ کارڈ (بغیر تفصیل کے) ═══
-              Container(
-                margin: const EdgeInsets.fromLTRB(8, 0, 8, 0),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppTheme.slateColor,
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(16)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.slateColor.withValues(alpha: 0.2),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    // Profile Info Widget (Picture, Name, Phone & Address)
-                    ProfileInfoWidget(
-                      name: contract.partyName.isNotEmpty
-                          ? contract.partyName
-                          : (isUrdu ? 'کوئی پارٹی نہیں' : 'No party'),
-                      phone: partyAccount?.phone ?? '',
-                      profileImage: partyAccount?.profileImage,
-                      category:
-                          (partyAccount?.profession?.trim().isNotEmpty == true
-                                  ? partyAccount!.profession!.trim()
-                                  : partyAccount?.category) ??
-                              (contract.isIncoming
-                                  ? (isUrdu ? 'مالک / کلائنٹ' : 'Client')
-                                  : (isUrdu ? 'ٹھیکیدار' : 'Contractor')),
-                      address: partyAccount?.address ?? '',
-                      isCategoryInline: true,
-                      textColor: Colors.white,
-                      subtitleColor: Colors.white70,
-                      categoryColor: Colors.white,
-                      customSize: 42,
-                      borderRadius: 8,
-                      suffix: GestureDetector(
-                        onTap: () => _confirmStatusChange(
-                            contract, contractService, isUrdu),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.25),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.5),
-                            ),
-                          ),
-                          child: UrduAwareText(
-                            contract.status == 'active'
-                                ? (isUrdu ? 'جاری' : 'Active')
-                                : (isUrdu ? 'مکمل' : 'Done'),
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-
-                    // کل رقم یا کھلا کام
-                    if (contract.isOpenAmount && contract.totalAmount <= 0) ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+        backgroundColor: AppTheme.headerCardBg,
+        body: Column(
+          children: [
+            // 1. Top Edge-to-Edge Header
+            Container(
+              color: AppTheme.headerCardBg,
+              padding: EdgeInsets.fromLTRB(8, topPadding + 4, 8, 12),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: IconButtonTheme(
+                      data: AppBarIconButtonTheme.forHeader(onDark: true),
+                      child: Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: UrduAwareText(
-                              isUrdu ? 'بعد میں طے (کھلا کام)' : 'Open Amount',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                fontFamily: fontFamily,
-                                color: Colors.white,
-                              ),
-                            ),
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back_rounded),
+                            onPressed: () => Navigator.pop(context),
                           ),
                           const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: () => _showFinalizeAmountDialog(
-                              context,
-                              contract,
-                              contractService,
-                              isUrdu,
-                              fontFamily,
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: UrduAwareText(
-                                isUrdu ? 'رقم طے کریں' : 'Set Amount',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  fontFamily: fontFamily,
-                                  color: AppTheme.slateColor,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ] else ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Flexible(
+                          Expanded(
                             child: UrduAwareText(
-                              Formatters.formatAmountWithCurrency(
-                                  contract.totalAmount),
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w900,
+                              contract.title,
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: fontFamily,
                                 color: Colors.white,
-                                letterSpacing: -0.5,
                               ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (contract.isOpenAmount) ...[
-                            const SizedBox(width: 8),
-                            GestureDetector(
-                              onTap: () => _showFinalizeAmountDialog(
+                          if (contract.documents.isNotEmpty)
+                            IconButton(
+                              tooltip:
+                                  isUrdu ? 'معاہدے کی تصاویر' : 'Documents',
+                              icon: const Icon(Icons.attach_file_rounded),
+                              onPressed: () => Navigator.push<void>(
                                 context,
-                                contract,
-                                contractService,
-                                isUrdu,
-                                fontFamily,
-                              ),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.45),
-                                  ),
-                                ),
-                                child: UrduAwareText(
-                                  isUrdu ? 'تخمینہ • طے کریں' : 'Est. • Set',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    fontFamily: fontFamily,
-                                    color: Colors.white,
+                                MaterialPageRoute(
+                                  builder: (_) => ContractDocumentsScreen(
+                                    contractTitle: contract.title,
+                                    contractId: contract.id,
+                                    documents: contract.documents,
+                                    isUrdu: isUrdu,
                                   ),
                                 ),
                               ),
                             ),
-                          ],
+                          PopupMenuButton<String>(
+                            icon: Icon(PhosphorIcons.dotsThreeVertical()),
+                            color: Colors.white,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                            onSelected: (value) {
+                              if (value == 'edit') {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AddEditContractScreen(
+                                        contractToEdit: contract),
+                                  ),
+                                );
+                              } else if (value == 'share') {
+                                _shareContractPdf(contract, dbService, isUrdu);
+                              } else if (value == 'status') {
+                                _confirmStatusChange(
+                                    contract, contractService, isUrdu);
+                              } else if (value == 'finalize') {
+                                _showFinalizeAmountDialog(context, contract,
+                                    contractService, isUrdu, fontFamily);
+                              } else if (value == 'categories') {
+                                _manageContractExpenseCategories(
+                                    context, dbService, isUrdu);
+                              } else if (value == 'terms') {
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: AppTheme.lightColor,
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(20)),
+                                    title: UrduAwareText(isUrdu
+                                        ? 'شرائط و ضوابط'
+                                        : 'Terms & Conditions'),
+                                    content: UrduAwareText(
+                                        contract.terms.isNotEmpty
+                                            ? contract.terms
+                                            : (isUrdu
+                                                ? 'کوئی شرط درج نہیں'
+                                                : 'No terms specified')),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: UrduAwareText(
+                                            isUrdu ? 'بند کریں' : 'Close'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              PopupMenuItem(
+                                value: 'edit',
+                                child: UrduAwareText(
+                                    isUrdu ? 'ترمیم کریں' : 'Edit'),
+                              ),
+                              PopupMenuItem(
+                                value: 'share',
+                                child: UrduAwareText(
+                                    isUrdu ? 'PDF شیئر کریں' : 'Share PDF'),
+                              ),
+                              PopupMenuItem(
+                                value: 'status',
+                                child: UrduAwareText(contract.status ==
+                                        'completed'
+                                    ? (isUrdu ? 'دوبارہ جاری کریں' : 'Reopen')
+                                    : (isUrdu ? 'مکمل کریں' : 'Mark Complete')),
+                              ),
+                              PopupMenuItem(
+                                value: 'finalize',
+                                child: UrduAwareText(isUrdu
+                                    ? 'حتمی رقم طے کریں'
+                                    : 'Finalize Amount'),
+                              ),
+                              PopupMenuItem(
+                                value: 'categories',
+                                child: UrduAwareText(isUrdu
+                                    ? 'خرچ کے زمرے'
+                                    : 'Expense Categories'),
+                              ),
+                              PopupMenuItem(
+                                value: 'terms',
+                                child: UrduAwareText(
+                                    isUrdu ? 'شرائط دیکھیں' : 'View Terms'),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                    ),
+                  ),
+                  _buildDNAHeader(
+                    contract,
+                    partyAccount,
+                    isUrdu,
+                    fontFamily,
+                    cashProfit,
+                  ),
+                ],
+              ),
+            ),
 
-                      // پروگریس بار
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 7,
-                          backgroundColor: Colors.white30,
-                          valueColor:
-                              const AlwaysStoppedAnimation(Colors.white),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-
-                    // ادا اور بقیہ رقم
-                    Row(
+            // 2. Bottom Content Body with Rounded Top Corners overlapping header
+            Expanded(
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: AppTheme.backgroundColor,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(24),
+                  ),
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 0, vertical: 8),
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: UrduAwareText(
-                            isUrdu
-                                ? 'ادا: ${Formatters.formatAmountWithCurrency(contract.totalPaid)}'
-                                : 'Paid: ${Formatters.formatAmountWithCurrency(contract.totalPaid)}',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              fontFamily: fontFamily,
-                              color: Colors.white.withValues(alpha: 0.95),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        UrduAwareText(
-                          contract.isOpenAmount && contract.totalAmount <= 0
-                              ? (isUrdu ? 'رقم طے نہیں' : 'Open')
-                              : (contract.isOpenAmount &&
-                                      contract.totalPaid > contract.totalAmount)
-                                  ? (isUrdu
-                                      ? 'اضافی: ${Formatters.formatAmountWithCurrency(contract.totalPaid - contract.totalAmount)}'
-                                      : 'Extra: ${Formatters.formatAmountWithCurrency(contract.totalPaid - contract.totalAmount)}')
-                                  : (isUrdu
-                                      ? 'بقیہ: ${Formatters.formatAmountWithCurrency(contract.remainingBalance)}'
-                                      : 'Due: ${Formatters.formatAmountWithCurrency(contract.remainingBalance)}'),
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            fontFamily: fontFamily,
-                            color: Colors.white.withValues(alpha: 0.95),
-                          ),
+                        _buildSiteInfoCard(contract, isUrdu, fontFamily),
+                        _buildWaterfallCard(contract, contractExpenses,
+                            cashProfit, isUrdu, fontFamily),
+                        _buildQuickActions(contract, isUrdu, fontFamily),
+                        _buildTabBar(contract, isUrdu, fontFamily,
+                            contractExpenseTransactions.length),
+                        _buildCurrentTabContent(
+                          contract,
+                          contractExpenseTransactions,
+                          isUrdu,
+                          fontFamily,
                         ),
                       ],
                     ),
-
-                    // ڈیلیوری تاریخ + سنگ میل پروگریس
-                    if (contract.dueDate != null ||
-                        contract.milestones.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Divider(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          height: 1),
-                      const SizedBox(height: 8),
-                    ],
-                    if (contract.dueDate != null)
-                      Row(
-                        children: [
-                          Icon(PhosphorIcons.calendar(),
-                              size: 12, color: Colors.white70),
-                          const SizedBox(width: 4),
-                          UrduAwareText(
-                            isUrdu ? 'ڈیلیوری:' : 'Due:',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontFamily: fontFamily,
-                                color: Colors.white70),
-                          ),
-                          const SizedBox(width: 4),
-                          UrduAwareText(
-                            Formatters.formatDate(contract.dueDate!),
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              fontFamily: fontFamily,
-                              color: contract.isOverdue
-                                  ? Colors.orangeAccent
-                                  : Colors.white,
-                            ),
-                          ),
-                          if (contract.isOverdue) ...[
-                            const SizedBox(width: 4),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AppTheme.expenseColor,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: UrduAwareText(
-                                isUrdu ? 'تاخیر' : 'Overdue',
-                                style: const TextStyle(
-                                    fontSize: 9,
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                          if (contract.advanceAmount > 0) ...[
-                            const Spacer(),
-                            Icon(PhosphorIcons.wallet(),
-                                size: 12, color: Colors.white70),
-                            const SizedBox(width: 4),
-                            UrduAwareText(
-                              isUrdu ? 'پیشگی:' : 'Adv:',
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  fontFamily: fontFamily,
-                                  color: Colors.white70),
-                            ),
-                            const SizedBox(width: 4),
-                            UrduAwareText(
-                              Formatters.formatAmountWithCurrency(
-                                  contract.advanceAmount),
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white),
-                            ),
-                          ],
-                        ],
-                      ),
-                    if (contract.milestones.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      InkWell(
-                        onTap: () => _showMilestonesSheet(context, contract,
-                            contractService, isUrdu, fontFamily),
-                        child: Row(
-                          children: [
-                            Icon(PhosphorIcons.flag(),
-                                size: 12, color: Colors.white70),
-                            const SizedBox(width: 4),
-                            UrduAwareText(
-                              isUrdu ? 'پیش رفت:' : 'Progress:',
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  fontFamily: fontFamily,
-                                  color: Colors.white70),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value: contract.milestonesProgress,
-                                  minHeight: 5,
-                                  backgroundColor: Colors.white24,
-                                  valueColor: const AlwaysStoppedAnimation(
-                                      Colors.white),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            UrduAwareText(
-                              '${contract.milestonesCompleted}/${contract.milestones.length}',
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-
-                    // اگر ٹھیکہ لیا ہو (isIncoming) تو مزدوری اور منافع
-                    if (contract.isIncoming) ...[
-                      const SizedBox(height: 10),
-                      Divider(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          height: 1),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          UrduAwareText(
-                            isUrdu ? 'مزدوری:' : 'Labor:',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFamily: fontFamily,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          UrduAwareText(
-                            Formatters.formatAmountWithCurrency(
-                                contract.totalLaborPaid),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const Spacer(),
-                          UrduAwareText(
-                            isUrdu ? 'مواد:' : 'Materials:',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFamily: fontFamily,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          UrduAwareText(
-                            Formatters.formatAmountWithCurrency(
-                                contractExpenses),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Spacer(),
-                          UrduAwareText(
-                            isUrdu ? 'منافع:' : 'Profit:',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: fontFamily,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          UrduAwareText(
-                            Formatters.formatAmountWithCurrency(cashProfit),
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (contract.totalAmount > 0) ...[
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            UrduAwareText(
-                              isUrdu ? 'متوقع منافع:' : 'Estimated profit:',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontFamily: fontFamily,
-                                color: Colors.white70,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            UrduAwareText(
-                              Formatters.formatAmountWithCurrency(
-                                  estimatedProfit),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
-                            ),
-                            const Spacer(),
-                            Icon(
-                              budgetUsage >= 1
-                                  ? Icons.warning_amber_rounded
-                                  : budgetUsage >= 0.8
-                                      ? Icons.info_outline
-                                      : Icons.check_circle_outline,
-                              size: 14,
-                              color: budgetUsage >= 1
-                                  ? Colors.redAccent
-                                  : budgetUsage >= 0.8
-                                      ? Colors.amberAccent
-                                      : Colors.lightGreenAccent,
-                            ),
-                            const SizedBox(width: 4),
-                            UrduAwareText(
-                              '${(budgetUsage * 100).toStringAsFixed(0)}% ${isUrdu ? 'لاگت' : 'cost'}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: budgetUsage >= 0.8
-                                    ? Colors.amberAccent
-                                    : Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ],
+                  ),
                 ),
               ),
-
-              // ═══ ٹیبز بار + تفصیل کا بٹن (ایک لائن میں تین بٹن) ═══
-              Container(
-                margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.lightColor,
-                  borderRadius:
-                      const BorderRadius.vertical(bottom: Radius.circular(16)),
-                  border:
-                      Border.all(color: const Color(0xFFD1D5DB), width: 1.2),
-                ),
-                child: Row(
-                  children: [
-                    // Tab 1: قسطیں
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () =>
-                            setState(() => _tabController.animateTo(0)),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color:
-                                contract.isIncoming && _tabController.index == 0
-                                    ? AppTheme.slateColor
-                                    : (!contract.isIncoming
-                                        ? AppTheme.slateColor
-                                        : Colors.transparent),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          alignment: Alignment.center,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              UrduAwareText(
-                                isUrdu ? 'قسطیں' : 'Payments',
-                                style: TextStyle(
-                                  fontFamily: fontFamily,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: (contract.isIncoming &&
-                                              _tabController.index == 0) ||
-                                          !contract.isIncoming
-                                      ? Colors.white
-                                      : AppTheme.darkColor,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: (contract.isIncoming &&
-                                              _tabController.index == 0) ||
-                                          !contract.isIncoming
-                                      ? Colors.white.withValues(alpha: 0.3)
-                                      : AppTheme.slateColor
-                                          .withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: UrduAwareText(
-                                  '${contract.payments.length}',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: (contract.isIncoming &&
-                                                _tabController.index == 0) ||
-                                            !contract.isIncoming
-                                        ? Colors.white
-                                        : AppTheme.slateColor,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Tab 2: مزدوری (صرف incoming کے لیے)
-                    if (contract.isIncoming) ...[
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () =>
-                              setState(() => _tabController.animateTo(1)),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            decoration: BoxDecoration(
-                              color: _tabController.index == 1
-                                  ? AppTheme.slateColor
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                UrduAwareText(
-                                  isUrdu ? 'مزدوری' : 'Labor',
-                                  style: TextStyle(
-                                    fontFamily: fontFamily,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: _tabController.index == 1
-                                        ? Colors.white
-                                        : AppTheme.darkColor,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: _tabController.index == 1
-                                        ? Colors.white.withValues(alpha: 0.3)
-                                        : AppTheme.slateColor
-                                            .withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: UrduAwareText(
-                                    '${contract.laborPayments.length}',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: _tabController.index == 1
-                                          ? Colors.white
-                                          : AppTheme.slateColor,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    // Tab 3: ٹھیکے کے اخراجات
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () =>
-                            setState(() => _tabController.animateTo(2)),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: _tabController.index == 2
-                                ? AppTheme.slateColor
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          alignment: Alignment.center,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              UrduAwareText(
-                                isUrdu ? 'خرچ' : 'Expenses',
-                                style: TextStyle(
-                                  fontFamily: fontFamily,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: _tabController.index == 2
-                                      ? Colors.white
-                                      : AppTheme.darkColor,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: _tabController.index == 2
-                                      ? Colors.white.withValues(alpha: 0.3)
-                                      : AppTheme.slateColor
-                                          .withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: UrduAwareText(
-                                  '${contractExpenseTransactions.length}',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: _tabController.index == 2
-                                        ? Colors.white
-                                        : AppTheme.slateColor,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Button 4: کام کی تفصیل (اگر موجود ہو)
-                    if (contract.description.trim().isNotEmpty) ...[
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _showDescriptionDialog(context,
-                              contract.description, isUrdu, fontFamily),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            decoration: BoxDecoration(
-                              color: AppTheme.themeColor.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(PhosphorIcons.bookOpen(),
-                                    size: 14, color: AppTheme.themeColor),
-                                const SizedBox(width: 4),
-                                UrduAwareText(
-                                  isUrdu ? 'تفصیل' : 'Details',
-                                  style: TextStyle(
-                                    fontFamily: fontFamily,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppTheme.themeColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    // Button: آئٹمز (اگر موجود ہوں)
-                    if (contract.items.isNotEmpty) ...[
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _showItemsDialog(
-                              context, contract, isUrdu, fontFamily),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            decoration: BoxDecoration(
-                              color: AppTheme.themeColor.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            alignment: Alignment.center,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(PhosphorIcons.listBullets(),
-                                    size: 14, color: AppTheme.themeColor),
-                                const SizedBox(width: 4),
-                                UrduAwareText(
-                                  isUrdu ? 'آئٹمز' : 'Items',
-                                  style: TextStyle(
-                                    fontFamily: fontFamily,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppTheme.themeColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              // اگر آؤٹ گوئنگ (ٹھیکہ دیا) ہو تو قسط کا بار
-              Expanded(
-                child: contract.isIncoming
-                    ? TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildClientPaymentsList(
-                              contract, isUrdu, fontFamily),
-                          _buildLaborPaymentsList(contract, isUrdu, fontFamily),
-                          _buildContractExpensesList(
-                            contract,
-                            contractExpenseTransactions,
-                            isUrdu,
-                            fontFamily,
-                          ),
-                        ],
-                      )
-                    : TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildClientPaymentsList(
-                              contract, isUrdu, fontFamily),
-                          _buildClientPaymentsList(
-                              contract, isUrdu, fontFamily),
-                          _buildContractExpensesList(
-                            contract,
-                            contractExpenseTransactions,
-                            isUrdu,
-                            fontFamily,
-                          ),
-                        ],
-                      ),
-              ),
-            ],
-          ),
-        ),
-        floatingActionButton: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (_tabController.index == 1 && contract.isIncoming)
-              FloatingActionButton(
-                heroTag: 'contractLabor-${contract.id}',
-                onPressed: () => _showLaborPaymentDialog(contract, isUrdu),
-                backgroundColor: AppTheme.themeColor,
-                shape: const CircleBorder(),
-                child: Icon(PhosphorIcons.plus(), color: Colors.white),
-              ),
-            if (_tabController.index == 2)
-              FloatingActionButton(
-                heroTag: 'contractExpenseTab-${contract.id}',
-                onPressed: () => _openContractExpenseScreen(contract),
-                backgroundColor: AppTheme.expenseColor,
-                shape: const CircleBorder(),
-                child: Icon(
-                  PhosphorIcons.plus(),
-                  color: Colors.white,
-                ),
-              ),
-            if (!contract.isIncoming || _tabController.index == 0)
-              FloatingActionButton(
-                heroTag: 'contractInstallment-${contract.id}',
-                onPressed: () =>
-                    _showAddPaymentDialog(context, contract, isUrdu),
-                backgroundColor: AppTheme.slateColor,
-                shape: const CircleBorder(),
-                child: Icon(
-                  PhosphorIcons.plus(),
-                  color: Colors.white,
-                ),
-              ),
+            ),
           ],
         ),
       ),
     );
   }
 
+  // ═══════════════════════════════════════════════════════════
+  // APP BAR
+  // ═══════════════════════════════════════════════════════════
+  PreferredSizeWidget _buildAppBar(
+    ContractModel contract,
+    bool isUrdu,
+    String? fontFamily,
+    ContractService contractService,
+    DatabaseService dbService,
+    Account? partyAccount,
+  ) {
+    return AppBar(
+      backgroundColor: AppTheme.headerCardBg,
+      foregroundColor: Colors.white,
+      title: UrduAwareText(
+        contract.title,
+        style: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.bold,
+          fontSize: 18,
+          color: Colors.white,
+        ),
+      ),
+      actions: [
+        if (contract.documents.isNotEmpty)
+          IconButton(
+            tooltip: isUrdu ? 'معاہدے کی تصاویر' : 'Documents',
+            icon: const Icon(Icons.attach_file_rounded, color: Colors.white),
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ContractDocumentsScreen(
+                  contractTitle: contract.title,
+                  contractId: contract.id,
+                  documents: contract.documents,
+                  isUrdu: isUrdu,
+                ),
+              ),
+            ),
+          ),
+        PopupMenuButton<String>(
+          icon: Icon(PhosphorIcons.dotsThreeVertical(), color: Colors.white),
+          color: Colors.white,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          onSelected: (value) {
+            if (value == 'edit') {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      AddEditContractScreen(contractToEdit: contract),
+                ),
+              );
+            } else if (value == 'share') {
+              _shareContractPdf(contract, dbService, isUrdu);
+            } else if (value == 'status') {
+              _confirmStatusChange(contract, contractService, isUrdu);
+            } else if (value == 'finalize') {
+              _showFinalizeAmountDialog(
+                  context, contract, contractService, isUrdu, fontFamily);
+            } else if (value == 'categories') {
+              _manageContractExpenseCategories(context, dbService, isUrdu);
+            } else if (value == 'terms') {
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: AppTheme.lightColor,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20)),
+                  title: UrduAwareText(
+                      isUrdu ? 'شرائط و ضوابط' : 'Terms & Conditions'),
+                  content: SingleChildScrollView(
+                    child: UrduAwareText(
+                      contract.terms,
+                      style: TextStyle(fontFamily: fontFamily, fontSize: 13),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: UrduAwareText(isUrdu ? 'بند کریں' : 'Close'),
+                    ),
+                  ],
+                ),
+              );
+            } else if (value == 'delete') {
+              _confirmDeleteContract(
+                  contract, isUrdu, contractService, dbService);
+            }
+          },
+          itemBuilder: (context) => [
+            PopupMenuItem(
+              value: 'edit',
+              child: Row(
+                children: [
+                  Icon(PhosphorIcons.pencilSimple(),
+                      size: 18, color: AppTheme.themeColor),
+                  const SizedBox(width: 10),
+                  UrduAwareText(
+                    isUrdu ? 'ترمیم کریں' : 'Edit',
+                    style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.darkColor),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'share',
+              child: Row(
+                children: [
+                  Icon(PhosphorIcons.shareNetwork(),
+                      size: 18, color: AppTheme.themeColor),
+                  const SizedBox(width: 10),
+                  UrduAwareText(
+                    isUrdu ? 'PDF شیئر کریں' : 'Share PDF',
+                    style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.darkColor),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'status',
+              child: Row(
+                children: [
+                  Icon(
+                      contract.status == 'active'
+                          ? PhosphorIcons.checkCircle()
+                          : PhosphorIcons.clock(),
+                      size: 18,
+                      color: AppTheme.themeColor),
+                  const SizedBox(width: 10),
+                  UrduAwareText(
+                    contract.status == 'active'
+                        ? (isUrdu ? 'مکمل نشان زد کریں' : 'Mark Done')
+                        : (isUrdu ? 'دوبارہ جاری کریں' : 'Mark Active'),
+                    style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.darkColor),
+                  ),
+                ],
+              ),
+            ),
+            if (contract.isOpenAmount)
+              PopupMenuItem(
+                value: 'finalize',
+                child: Row(
+                  children: [
+                    Icon(PhosphorIcons.checkCircle(),
+                        size: 18, color: AppTheme.incomeColor),
+                    const SizedBox(width: 10),
+                    UrduAwareText(
+                      isUrdu ? 'حتمی رقم طے کریں' : 'Finalize Amount',
+                      style: TextStyle(
+                          fontFamily: fontFamily,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.darkColor),
+                    ),
+                  ],
+                ),
+              ),
+            PopupMenuItem(
+              value: 'categories',
+              child: Row(
+                children: [
+                  Icon(PhosphorIcons.gear(),
+                      size: 18, color: AppTheme.themeColor),
+                  const SizedBox(width: 10),
+                  UrduAwareText(
+                    isUrdu ? 'خرچ کے زمرے' : 'Expense Categories',
+                    style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.darkColor),
+                  ),
+                ],
+              ),
+            ),
+            if (contract.terms.isNotEmpty)
+              PopupMenuItem(
+                value: 'terms',
+                child: Row(
+                  children: [
+                    Icon(PhosphorIcons.scroll(),
+                        size: 18, color: AppTheme.themeColor),
+                    const SizedBox(width: 10),
+                    UrduAwareText(
+                      isUrdu ? 'شرائط و ضوابط' : 'Terms',
+                      style: TextStyle(
+                          fontFamily: fontFamily,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.darkColor),
+                    ),
+                  ],
+                ),
+              ),
+            PopupMenuItem(
+              value: 'delete',
+              child: Row(
+                children: [
+                  Icon(PhosphorIcons.trash(),
+                      size: 18, color: AppTheme.expenseColor),
+                  const SizedBox(width: 10),
+                  UrduAwareText(
+                    isUrdu ? 'حذف کریں' : 'Delete',
+                    style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.expenseColor),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void _confirmDeleteContract(ContractModel contract, bool isUrdu,
+      ContractService contractService, DatabaseService dbService) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: UrduAwareText(
+          isUrdu ? 'ٹھیکہ حذف کریں؟' : 'Delete contract?',
+          style: const TextStyle(color: AppTheme.darkColor),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: UrduAwareText(isUrdu ? 'نہیں' : 'No',
+                style: const TextStyle(color: AppTheme.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () async {
+              try {
+                await contractService.deleteContract(
+                  contract.id,
+                  databaseService: dbService,
+                );
+              } catch (error) {
+                if (!context.mounted) return;
+                AppToast.error(
+                  context,
+                  isUrdu
+                      ? 'ٹھیکہ حذف نہیں ہو سکا'
+                      : 'Could not delete contract',
+                  subtitle: error.toString(),
+                );
+                return;
+              }
+              String? syncError;
+              try {
+                await dbService.syncWithFirebase();
+              } catch (error) {
+                syncError = error.toString();
+              }
+              String? documentCleanupError;
+              final documentService = ContractDocumentService();
+              for (final document in contract.documents) {
+                try {
+                  await documentService.deleteDocument(document);
+                } catch (error) {
+                  documentCleanupError ??= error.toString();
+                }
+              }
+              if (!context.mounted || !ctx.mounted) return;
+              Navigator.pop(ctx);
+              Navigator.pop(context);
+              if (syncError != null) {
+                AppToast.warning(
+                  context,
+                  isUrdu
+                      ? 'ٹھیکہ آلہ سے حذف ہوا؛ کلاؤڈ سنک ناکام رہی'
+                      : 'Deleted locally; cloud sync failed',
+                  subtitle: syncError,
+                );
+              } else if (documentCleanupError == null) {
+                AppToast.success(
+                  context,
+                  isUrdu ? 'ٹھیکہ حذف کر دیا گیا' : 'Contract deleted',
+                );
+              } else {
+                AppToast.warning(
+                  context,
+                  isUrdu
+                      ? 'ٹھیکہ حذف ہو گیا مگر کچھ تصاویر حذف نہیں ہو سکیں'
+                      : 'Deleted, but some cloud images remain',
+                  subtitle: documentCleanupError,
+                );
+              }
+            },
+            child: UrduAwareText(isUrdu ? 'ہاں' : 'Yes',
+                style: const TextStyle(color: AppTheme.expenseColor)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // DNA ہیڈر — 3 رنگ + موسم
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildDNAHeader(
+    ContractModel contract,
+    Account? partyAccount,
+    bool isUrdu,
+    String? fontFamily,
+    double? cashProfit,
+  ) {
+    final moneyPct = contract.totalAmount > 0
+        ? (contract.totalPaid / contract.totalAmount).clamp(0.0, 1.0)
+        : 0.0;
+    final milestonePct = contract.milestones.isEmpty
+        ? 0.0
+        : contract.milestonesCompleted / contract.milestones.length;
+    final timePct = _timeProgress(contract);
+    final weather =
+        _computeWeather(contract, timePct, milestonePct, cashProfit);
+    final paymentLabel = contract.isIncoming
+        ? (isUrdu ? 'وصول شدہ' : 'Received')
+        : (isUrdu ? 'ادا شدہ' : 'Paid');
+    final paymentColor =
+        contract.isIncoming ? AppTheme.incomeColor : AppTheme.expenseColor;
+    final paymentProgressText =
+        !contract.isOpenAmount && contract.totalAmount > 0
+            ? '${(moneyPct * 100).round()}%'
+            : (isUrdu ? 'کھلا کام' : 'Open work');
+    final milestoneProgressText =
+        contract.milestones.isEmpty ? '-' : '${(milestonePct * 100).round()}%';
+    final timeProgressText =
+        contract.dueDate == null ? '-' : '${(timePct * 100).round()}%';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Column(
+        children: [
+          // ٹاپ قطار — پارٹی + موسم + اسٹیٹس
+          Row(
+            children: [
+              Expanded(
+                child: ProfileInfoWidget(
+                  name: contract.partyName.isNotEmpty
+                      ? contract.partyName
+                      : (isUrdu ? 'کوئی پارٹی نہیں' : 'No party'),
+                  phone: partyAccount?.phone ?? '',
+                  profileImage: partyAccount?.profileImage,
+                  category: partyAccount?.profession?.trim().isNotEmpty == true
+                      ? partyAccount!.profession!.trim()
+                      : partyAccount?.category ??
+                          (contract.isIncoming
+                              ? (isUrdu ? 'کلائنٹ' : 'Client')
+                              : (isUrdu ? 'ٹھیکیدار' : 'Contractor')),
+                  isCategoryInline: true,
+                  textColor: Colors.white,
+                  subtitleColor: Colors.white70,
+                  categoryColor: Colors.white,
+                  customSize: 38,
+                  borderRadius: 10,
+                ),
+              ),
+              const SizedBox(width: 6),
+              _weatherBadge(weather, isUrdu, fontFamily),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // DNA رِنگ + لیجنڈ
+          Row(
+            children: [
+              SizedBox(
+                width: 130,
+                height: 130,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // بیرونی: رقم
+                    _ringWidget(moneyPct, paymentColor, 130, 8),
+                    // درمیانی: مراحل
+                    _ringWidget(milestonePct, AppTheme.verifiedGold, 96, 7),
+                    // اندرونی: وقت
+                    _ringWidget(timePct, AppTheme.purpleColor, 62, 6),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: UrduAwareText(
+                        contract.includesMaterial
+                            ? (isUrdu ? 'سامان سمیت' : 'With material')
+                            : (isUrdu ? 'صرف مزدوری' : 'Labour only'),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontFamily: fontFamily,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    _legendItem(
+                      paymentColor,
+                      paymentLabel,
+                      paymentProgressText,
+                      fontFamily,
+                    ),
+                    const SizedBox(height: 4),
+                    _legendItem(
+                      AppTheme.verifiedGold,
+                      isUrdu ? 'مراحل' : 'Milestones',
+                      milestoneProgressText,
+                      fontFamily,
+                    ),
+                    const SizedBox(height: 4),
+                    _legendItem(
+                      AppTheme.purpleColor,
+                      isUrdu ? 'وقت' : 'Time',
+                      timeProgressText,
+                      fontFamily,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _ringWidget(
+      double progress, Color color, double size, double strokeWidth) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CircularProgressIndicator(
+        value: progress.clamp(0.0, 1.0),
+        strokeWidth: strokeWidth,
+        backgroundColor: Colors.white.withValues(alpha: 0.1),
+        valueColor: AlwaysStoppedAnimation<Color>(color),
+        strokeCap: StrokeCap.round,
+      ),
+    );
+  }
+
+  Widget _weatherBadge(String weather, bool isUrdu, String? fontFamily) {
+    final Map<String, List<String>> map = {
+      'sunny': ['☀️', isUrdu ? 'اچھا' : 'Good'],
+      'cloudy': ['⛅', isUrdu ? 'سست' : 'Slow'],
+      'rain': ['🌧️', isUrdu ? 'تاخیر' : 'Late'],
+      'storm': ['⛈️', isUrdu ? 'خطرہ' : 'Risk'],
+    };
+    final entry = map[weather] ?? map['sunny']!;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        children: [
+          Text(entry[0], style: const TextStyle(fontSize: 14)),
+          UrduAwareText(
+            entry[1],
+            style: const TextStyle(
+              fontSize: 8,
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── جگہ اور سامان ──────────────────────────────
+  Widget _buildSiteInfoCard(
+      ContractModel contract, bool isUrdu, String? fontFamily) {
+    if (contract.siteAddress.trim().isEmpty) return const SizedBox.shrink();
+    final style = TextStyle(
+      fontFamily: fontFamily,
+      fontSize: 12.5,
+      fontWeight: FontWeight.w700,
+      color: AppTheme.darkColor,
+    );
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Row(
+        children: [
+          Icon(PhosphorIcons.mapPin(), size: 18, color: AppTheme.themeColor),
+          const SizedBox(width: 8),
+          Expanded(child: UrduAwareText(contract.siteAddress, style: style)),
+        ],
+      ),
+    );
+  }
+
+  // ─── شرائط و ضوابط کارڈ ──────────────────────────────
+  Widget _buildTermsCard(
+      ContractModel contract, bool isUrdu, String? fontFamily) {
+    if (contract.terms.trim().isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE5E7EB)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(PhosphorIcons.scroll(),
+                    size: 18, color: AppTheme.themeColor),
+                const SizedBox(width: 8),
+                UrduAwareText(
+                  isUrdu ? 'شرائط و ضوابط' : 'Terms & Conditions',
+                  style: TextStyle(
+                    fontFamily: fontFamily,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.darkColor,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            UrduAwareText(
+              contract.terms,
+              style: TextStyle(
+                fontFamily: fontFamily,
+                fontSize: 12.5,
+                color: AppTheme.darkColor,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _legendItem(
+      Color color, String label, String value, String? fontFamily) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 6)
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: UrduAwareText(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                color: Colors.white70,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          UrduAwareText(
+            value,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // پیشن گوئی کارڈ
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildForecastCard(
+      ContractModel contract, bool isUrdu, String? fontFamily) {
+    if (contract.dueDate == null) return const SizedBox.shrink();
+
+    final forecast = _computeForecast(contract);
+    if (forecast == null) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: forecast['onTime'] as bool
+              ? AppTheme.incomeColor.withValues(alpha: 0.3)
+              : AppTheme.expenseColor.withValues(alpha: 0.3),
+          width: 1.5,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: forecast['onTime'] as bool
+                  ? AppTheme.incomeColor.withValues(alpha: 0.12)
+                  : AppTheme.expenseColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              PhosphorIcons.target(),
+              size: 20,
+              color: forecast['onTime'] as bool
+                  ? AppTheme.incomeColor
+                  : AppTheme.expenseColor,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                UrduAwareText(
+                  isUrdu
+                      ? 'اس رفتار سے — کب مکمل ہوگا؟'
+                      : 'At this pace — when will it finish?',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontFamily: fontFamily,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                UrduAwareText(
+                  isUrdu
+                      ? '${forecast['days']} دن میں مکمل'
+                      : 'Complete in ${forecast['days']} days',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontFamily: fontFamily,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.darkColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: forecast['onTime'] as bool
+                  ? AppTheme.incomeColor.withValues(alpha: 0.15)
+                  : AppTheme.expenseColor.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: UrduAwareText(
+              forecast['onTime'] as bool
+                  ? (isUrdu ? 'وقت پر' : 'On time')
+                  : (isUrdu ? 'تاخیر' : 'Late'),
+              style: TextStyle(
+                fontSize: 11,
+                fontFamily: fontFamily,
+                fontWeight: FontWeight.w800,
+                color: forecast['onTime'] as bool
+                    ? AppTheme.incomeColor
+                    : AppTheme.expenseColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // رقم کا آبشار
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildWaterfallCard(
+    ContractModel contract,
+    double expenses,
+    double? cashProfit,
+    bool isUrdu,
+    String? fontFamily,
+  ) {
+    final total = contract.totalAmount;
+    final paid = contract.totalPaid;
+    final labor = contract.totalLaborPaid;
+    final hasFinancialActivity = paid > 0 || labor > 0 || expenses > 0;
+    final hasFixedTotal = !contract.isOpenAmount && total > 0;
+    if (!hasFixedTotal && !hasFinancialActivity) {
+      return const SizedBox.shrink();
+    }
+
+    final activityMax = [paid, labor, expenses]
+        .reduce((first, second) => first > second ? first : second);
+    final maxVal = hasFixedTotal ? total : activityMax;
+    final paymentLabel = contract.isIncoming
+        ? (isUrdu ? 'وصول شدہ' : 'Received')
+        : (isUrdu ? 'ادا شدہ' : 'Paid');
+    final balanceLabel = contract.isIncoming
+        ? (isUrdu ? 'باقی وصولی' : 'To receive')
+        : (isUrdu ? 'باقی ادائیگی' : 'To pay');
+    final paymentColor =
+        contract.isIncoming ? AppTheme.incomeColor : AppTheme.expenseColor;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey('money_flow_toggle'),
+              onTap: () => setState(
+                () => _isMoneyFlowExpanded = !_isMoneyFlowExpanded,
+              ),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: AppTheme.themeColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        PhosphorIcons.wallet(),
+                        size: 14,
+                        color: AppTheme.themeColor,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: UrduAwareText(
+                        isUrdu
+                            ? 'رقم کا بہاؤ اور کام کے مراحل'
+                            : 'Money Flow & Milestones',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontFamily: fontFamily,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.darkColor,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _isMoneyFlowExpanded
+                          ? PhosphorIcons.caretUp()
+                          : PhosphorIcons.caretDown(),
+                      size: 18,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: _isMoneyFlowExpanded
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 12),
+                      if (hasFixedTotal) ...[
+                        _wfRow(
+                          label: isUrdu ? 'کل ٹھیکہ' : 'Contract total',
+                          value: total,
+                          maxVal: maxVal,
+                          color: AppTheme.slateColor,
+                          fontFamily: fontFamily,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      _wfRow(
+                        label: paymentLabel,
+                        value: paid,
+                        maxVal: maxVal,
+                        color: paymentColor,
+                        fontFamily: fontFamily,
+                      ),
+                      const SizedBox(height: 8),
+                      if (hasFixedTotal) ...[
+                        _wfRow(
+                          label: balanceLabel,
+                          value: contract.remainingBalance,
+                          maxVal: maxVal,
+                          color: AppTheme.verifiedGold,
+                          fontFamily: fontFamily,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      _wfRow(
+                        label: isUrdu ? 'مزدوری' : 'Labor',
+                        value: labor,
+                        maxVal: maxVal,
+                        color: AppTheme.purpleColor,
+                        fontFamily: fontFamily,
+                      ),
+                      const SizedBox(height: 8),
+                      _wfRow(
+                        label: isUrdu ? 'خرچ' : 'Expenses',
+                        value: expenses,
+                        maxVal: maxVal,
+                        color: AppTheme.expenseColor,
+                        fontFamily: fontFamily,
+                      ),
+                      if (cashProfit != null) ...[
+                        const SizedBox(height: 8),
+                        Divider(
+                          height: 1,
+                          color: AppTheme.themeColor.withValues(alpha: 0.2),
+                        ),
+                        const SizedBox(height: 8),
+                        _wfRow(
+                          label: isUrdu ? 'اب تک کا منافع' : 'Profit so far',
+                          value: cashProfit,
+                          maxVal: maxVal,
+                          color: cashProfit >= 0
+                              ? AppTheme.incomeColor
+                              : AppTheme.expenseColor,
+                          fontFamily: fontFamily,
+                          isBold: true,
+                        ),
+                      ],
+                      if (contract.milestones.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Divider(
+                          height: 1,
+                          color: AppTheme.themeColor.withValues(alpha: 0.15),
+                        ),
+                        const SizedBox(height: 10),
+                        GestureDetector(
+                          onTap: () => _showMilestonesSheet(
+                            context,
+                            contract,
+                            Provider.of<ContractService>(context,
+                                listen: false),
+                            isUrdu,
+                            fontFamily,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(PhosphorIcons.flag(PhosphorIconsStyle.bold),
+                                  size: 14, color: AppTheme.themeColor),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: UrduAwareText(
+                                  isUrdu ? 'کام کے مراحل' : 'Work Milestones',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontFamily: fontFamily,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.darkColor,
+                                  ),
+                                ),
+                              ),
+                              UrduAwareText(
+                                '${contract.milestonesCompleted}/${contract.milestones.length}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontFamily: fontFamily,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.themeColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ...contract.milestones.map((m) {
+                          final isDone = m.isCompleted;
+                          return GestureDetector(
+                            onTap: () => _showMilestonesSheet(
+                              context,
+                              contract,
+                              Provider.of<ContractService>(context,
+                                  listen: false),
+                              isUrdu,
+                              fontFamily,
+                            ),
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: isDone
+                                    ? AppTheme.incomeColor
+                                        .withValues(alpha: 0.06)
+                                    : const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: isDone
+                                      ? AppTheme.incomeColor
+                                          .withValues(alpha: 0.25)
+                                      : const Color(0xFFE2E8F0),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    isDone
+                                        ? Icons.check_circle_rounded
+                                        : Icons.radio_button_unchecked_rounded,
+                                    size: 16,
+                                    color: isDone
+                                        ? AppTheme.incomeColor
+                                        : AppTheme.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        UrduAwareText(
+                                          m.title,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontFamily: fontFamily,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.darkColor,
+                                            decoration: isDone
+                                                ? TextDecoration.lineThrough
+                                                : null,
+                                          ),
+                                        ),
+                                        if (m.dueDate != null)
+                                          UrduAwareText(
+                                            Formatters.formatDate(m.dueDate!),
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontFamily: fontFamily,
+                                              color: m.isOverdue
+                                                  ? AppTheme.expenseColor
+                                                  : AppTheme.textSecondary,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (m.amount > 0)
+                                    UrduAwareText(
+                                      Formatters.formatAmountWithCurrency(
+                                          m.amount),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontFamily: fontFamily,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDone
+                                            ? AppTheme.incomeColor
+                                            : AppTheme.darkColor,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _wfRow({
+    required String label,
+    required double value,
+    required double maxVal,
+    required Color color,
+    required String? fontFamily,
+    bool showAmount = true,
+    bool isBold = false,
+  }) {
+    final pct = maxVal > 0 ? (value.abs() / maxVal).clamp(0.0, 1.0) : 0.0;
+    return Row(
+      children: [
+        SizedBox(
+          width: 70,
+          child: UrduAwareText(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontFamily: fontFamily,
+              fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: pct,
+              minHeight: 20,
+              backgroundColor: const Color(0xFFF1F5F9),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 78,
+          child: UrduAwareText(
+            showAmount ? Formatters.formatCompact(value) : '',
+            textAlign: TextAlign.left,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: isBold ? color : AppTheme.darkColor,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // فوری کام
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildQuickActions(
+      ContractModel contract, bool isUrdu, String? fontFamily) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: _quickActionBtn(
+              icon: PhosphorIcons.wallet(),
+              label: isUrdu ? 'قسط' : 'Payment',
+              color: AppTheme.incomeColor,
+              onTap: () => _showAddPaymentDialog(context, contract, isUrdu),
+            ),
+          ),
+          if (contract.isIncoming) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: _quickActionBtn(
+                icon: PhosphorIcons.users(),
+                label: isUrdu ? 'مزدوری' : 'Labor',
+                color: AppTheme.purpleColor,
+                onTap: () => _openLaborTransactionScreen(contract),
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: _quickActionBtn(
+              icon: PhosphorIcons.receipt(),
+              label: isUrdu ? 'خرچ' : 'Expense',
+              color: AppTheme.expenseColor,
+              onTap: () => _openContractExpenseScreen(contract),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _quickActionBtn(
+              icon: PhosphorIcons.scroll(),
+              label: isUrdu ? 'شرائط' : 'Terms',
+              color: AppTheme.themeColor,
+              onTap: () {
+                _showTermsDialog(
+                  context,
+                  contract.terms.trim().isNotEmpty
+                      ? contract.terms
+                      : (isUrdu
+                          ? 'کوئی شرائط موجود نہیں'
+                          : 'No terms available.'),
+                  isUrdu,
+                  fontFamily,
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickActionBtn({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFFE5E7EB)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 16, color: color),
+              ),
+              const SizedBox(height: 5),
+              UrduAwareText(
+                label,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.darkColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // ٹیب بار
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildTabBar(ContractModel contract, bool isUrdu, String? fontFamily,
+      int expensesCount) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _tabButton(
+              label: isUrdu ? 'قسطیں' : 'Payments',
+              count: contract.payments.length,
+              index: 0,
+              icon: PhosphorIcons.arrowDownLeft(),
+              color: AppTheme.slateColor,
+              fontFamily: fontFamily,
+            ),
+          ),
+          if (contract.isIncoming) ...[
+            const SizedBox(width: 4),
+            Expanded(
+              child: _tabButton(
+                label: isUrdu ? 'مزدوری' : 'Labor',
+                count: contract.laborPayments.length,
+                index: 1,
+                icon: PhosphorIcons.users(),
+                color: AppTheme.purpleColor,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
+          Expanded(
+            child: _tabButton(
+              label: isUrdu ? 'خرچ' : 'Expenses',
+              count: expensesCount,
+              index: 2,
+              icon: PhosphorIcons.receipt(),
+              color: AppTheme.expenseColor,
+              fontFamily: fontFamily,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tabButton({
+    required String label,
+    required int count,
+    required int index,
+    required IconData icon,
+    required Color color,
+    required String? fontFamily,
+  }) {
+    final isActive = _currentTab == index;
+    return GestureDetector(
+      onTap: () => setState(() => _currentTab = index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        decoration: BoxDecoration(
+          color: isActive ? color : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon,
+                size: 12,
+                color: isActive ? Colors.white : AppTheme.textSecondary),
+            const SizedBox(width: 4),
+            Flexible(
+              child: UrduAwareText(
+                label,
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: isActive ? Colors.white : AppTheme.darkColor,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: isActive
+                    ? Colors.white.withValues(alpha: 0.3)
+                    : color.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: UrduAwareText(
+                '$count',
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.bold,
+                  color: isActive ? Colors.white : color,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // موجودہ ٹیب کا مواد
+  // ═══════════════════════════════════════════════════════════
+  Widget _buildCurrentTabContent(
+    ContractModel contract,
+    List<Transaction> expenses,
+    bool isUrdu,
+    String? fontFamily,
+  ) {
+    if (_currentTab == 0) {
+      return _buildClientPaymentsList(contract, isUrdu, fontFamily);
+    } else if (_currentTab == 1 && contract.isIncoming) {
+      return _buildLaborPaymentsList(contract, isUrdu, fontFamily);
+    } else {
+      return _buildContractExpensesList(contract, expenses, isUrdu, fontFamily);
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // حساب کتاب
+  // ═══════════════════════════════════════════════════════════
+  double _timeProgress(ContractModel contract) {
+    if (contract.dueDate == null) return 0;
+    final start = contract.startDate;
+    final end = contract.dueDate!;
+    final total = end.difference(start).inMilliseconds;
+    if (total <= 0) return 1.0;
+    final elapsed = DateTime.now().difference(start).inMilliseconds;
+    return (elapsed / total).clamp(0.0, 1.0);
+  }
+
+  String _computeWeather(
+    ContractModel contract,
+    double timePct,
+    double milestonePct,
+    double? cashProfit,
+  ) {
+    if (contract.status == 'completed') return 'sunny';
+    if (contract.isIncoming &&
+        contract.isOverdue &&
+        cashProfit != null &&
+        cashProfit < 0) {
+      return 'storm';
+    }
+    if (contract.isOverdue || (timePct > 0.9 && milestonePct < 0.5))
+      return 'rain';
+    if (timePct > 0.7 && milestonePct < 0.3) return 'cloudy';
+    return 'sunny';
+  }
+
+  Map<String, dynamic>? _computeForecast(ContractModel contract) {
+    if (contract.dueDate == null) return null;
+    if (contract.milestones.isEmpty) return null;
+
+    final start = contract.startDate;
+    final elapsed = DateTime.now().difference(start).inDays;
+    if (elapsed <= 0 || contract.milestonesCompleted == 0) {
+      // ڈیٹا کافی نہیں
+      return null;
+    }
+
+    final rate = contract.milestonesCompleted / elapsed;
+    final remaining = contract.milestones.length - contract.milestonesCompleted;
+    if (rate <= 0) return null;
+
+    final remainingDays = (remaining / rate).round();
+    final predictedCompletion =
+        DateTime.now().add(Duration(days: remainingDays));
+    final onTime = !predictedCompletion.isAfter(contract.dueDate!);
+
+    return {
+      'days': remainingDays,
+      'onTime': onTime,
+    };
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // موجودہ لسٹ بلڈرز — برقرار
+  // ═══════════════════════════════════════════════════════════
   Future<void> _openContractExpenseScreen(ContractModel contract,
       {Transaction? transactionToEdit}) async {
     await Navigator.push<void>(
@@ -2334,6 +2839,18 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
         builder: (_) => AddProjectTransactionScreen(
           contract: contract,
           transactionToEdit: transactionToEdit,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openLaborTransactionScreen(ContractModel contract) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddTransactionScreen(
+          mode: AddTransactionMode.workerWagePayment,
+          initialContractId: contract.id,
         ),
       ),
     );
@@ -2355,114 +2872,103 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: AppTheme.lightColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFD1D5DB)),
-        ),
-        child: ListView.builder(
-          padding: const EdgeInsets.only(bottom: 80),
-          itemCount: expenses.length,
-          itemBuilder: (context, index) {
-            final expense = expenses[index];
-            final category = expense.category.startsWith('EXP:')
-                ? expense.category.substring(4)
-                : expense.category;
-            final description = expense.description;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: expenses.length,
+        itemBuilder: (context, index) {
+          final expense = expenses[index];
+          final category = expense.category.startsWith('EXP:')
+              ? expense.category.substring(4)
+              : expense.category;
+          final description = expense.description;
 
-            final primaryTitle =
-                description.isNotEmpty ? description : category;
-            final secondaryInfo =
-                description.isNotEmpty && category.isNotEmpty ? category : '';
+          final primaryTitle = description.isNotEmpty ? description : category;
+          final secondaryInfo =
+              description.isNotEmpty && category.isNotEmpty ? category : '';
 
-            return Column(
-              children: [
-                Material(
-                  color: Colors.transparent,
-                  child: ListTile(
-                    dense: true,
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    minVerticalPadding: 0,
-                    onLongPress: () => _showExpenseOptions(
-                        context, contract, expense, isUrdu, fontFamily),
-                    leading: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: AppTheme.expenseColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        PhosphorIcons.receipt(),
-                        size: 18,
-                        color: AppTheme.expenseColor,
-                      ),
+          return Column(
+            children: [
+              Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  minVerticalPadding: 0,
+                  onLongPress: () => _showExpenseOptions(
+                      context, contract, expense, isUrdu, fontFamily),
+                  leading: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppTheme.expenseColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    title: UrduAwareText(
-                      primaryTitle,
-                      style: TextStyle(
-                        fontFamily: fontFamily,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                        color: AppTheme.darkColor,
-                      ),
+                    child: Icon(PhosphorIcons.receipt(),
+                        size: 18, color: AppTheme.expenseColor),
+                  ),
+                  title: UrduAwareText(
+                    primaryTitle,
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: AppTheme.darkColor,
                     ),
-                    subtitle: secondaryInfo.isNotEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: UrduAwareText(
-                              secondaryInfo,
-                              style: TextStyle(
-                                color: AppTheme.purpleColor,
-                                fontSize: 11,
-                                fontFamily: fontFamily,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          )
-                        : null,
-                    trailing: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        UrduAwareText(
-                          Formatters.formatAmountWithCurrency(expense.amount),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 13.5,
-                            color: AppTheme.expenseColor,
+                  ),
+                  subtitle: secondaryInfo.isNotEmpty
+                      ? UrduAwareText(
+                          secondaryInfo,
+                          style: TextStyle(
+                            color: AppTheme.purpleColor,
+                            fontSize: 11,
+                            fontFamily: fontFamily,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : null,
+                  trailing: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      UrduAwareText(
+                        Formatters.formatAmountWithCurrency(expense.amount),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13.5,
+                          color: AppTheme.expenseColor,
                         ),
-                        const SizedBox(height: 2),
-                        UrduAwareText(
-                          Formatters.formatDate(expense.date),
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: AppTheme.textSecondary,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      ),
+                      const SizedBox(height: 2),
+                      UrduAwareText(
+                        Formatters.formatDate(expense.date),
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppTheme.textSecondary,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-                if (index != expenses.length - 1)
-                  const Divider(
-                    height: 1,
-                    indent: 12,
-                    endIndent: 12,
-                    thickness: 0.5,
-                  ),
-              ],
-            );
-          },
-        ),
+              ),
+              if (index != expenses.length - 1)
+                const Divider(
+                    height: 1, indent: 12, endIndent: 12, thickness: 0.5),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2600,9 +3106,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: UrduAwareText(
-          isUrdu ? 'خرچ حذف کریں؟' : 'Delete expense?',
-        ),
+        title: UrduAwareText(isUrdu ? 'خرچ حذف کریں؟' : 'Delete expense?'),
         content: UrduAwareText(
           isUrdu
               ? 'یہ خرچ اور اس کی رقم ٹھیکے کے حساب سے ہٹا دی جائے گی۔'
@@ -2615,10 +3119,8 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: UrduAwareText(
-              isUrdu ? 'حذف کریں' : 'Delete',
-              style: const TextStyle(color: AppTheme.expenseColor),
-            ),
+            child: UrduAwareText(isUrdu ? 'حذف کریں' : 'Delete',
+                style: const TextStyle(color: AppTheme.expenseColor)),
           ),
         ],
       ),
@@ -2635,9 +3137,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
       await database.deleteTransaction(expense.id);
       if (!mounted) return;
       AppToast.success(
-        context,
-        isUrdu ? 'خرچ حذف کر دیا گیا' : 'Expense deleted',
-      );
+          context, isUrdu ? 'خرچ حذف کر دیا گیا' : 'Expense deleted');
     } catch (error) {
       if (!mounted) return;
       AppToast.error(
@@ -2666,30 +3166,30 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
 
     final payments = [...contract.payments]
       ..sort((a, b) => b.date.compareTo(a.date));
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: AppTheme.lightColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFD1D5DB)),
-        ),
-        child: ListView.builder(
-          padding: const EdgeInsets.only(bottom: 80),
-          itemCount: payments.length,
-          itemBuilder: (context, i) {
-            final p = payments[i];
-            return _buildClientPaymentItem(
-              context,
-              contract,
-              p,
-              isUrdu,
-              fontFamily,
-              isLast: i == payments.length - 1,
-            );
-          },
-        ),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: payments.length,
+        itemBuilder: (context, i) {
+          final p = payments[i];
+          return _buildClientPaymentItem(
+            context,
+            contract,
+            p,
+            isUrdu,
+            fontFamily,
+            isLast: i == payments.length - 1,
+          );
+        },
       ),
     );
   }
@@ -2716,7 +3216,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
           child: ListTile(
             dense: true,
             contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             minVerticalPadding: 0,
             onLongPress: () =>
                 _showPaymentOptions(context, contract, p, isUrdu, fontFamily),
@@ -2750,18 +3250,15 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
               ),
             ),
             subtitle: contract.partyName.isNotEmpty
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: UrduAwareText(
-                      contract.partyName,
-                      style: TextStyle(
-                        color: AppTheme.themeColor,
-                        fontSize: 11,
-                        fontFamily: fontFamily,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                ? UrduAwareText(
+                    contract.partyName,
+                    style: TextStyle(
+                      color: AppTheme.themeColor,
+                      fontSize: 11,
+                      fontFamily: fontFamily,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   )
                 : null,
             trailing: Column(
@@ -2840,10 +3337,8 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
               AppToast.success(context,
                   isUrdu ? 'قسط حذف کر دی گئی' : 'Installment deleted');
             },
-            child: UrduAwareText(
-              isUrdu ? 'ہاں' : 'Delete',
-              style: const TextStyle(color: AppTheme.expenseColor),
-            ),
+            child: UrduAwareText(isUrdu ? 'ہاں' : 'Delete',
+                style: const TextStyle(color: AppTheme.expenseColor)),
           ),
         ],
       ),
@@ -2864,30 +3359,30 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
 
     final payments = [...contract.laborPayments]
       ..sort((a, b) => b.date.compareTo(a.date));
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: AppTheme.lightColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFD1D5DB)),
-        ),
-        child: ListView.builder(
-          padding: const EdgeInsets.only(bottom: 80),
-          itemCount: payments.length,
-          itemBuilder: (context, i) {
-            final p = payments[i];
-            return _buildLaborPaymentItem(
-              context,
-              contract,
-              p,
-              isUrdu,
-              fontFamily,
-              isLast: i == payments.length - 1,
-            );
-          },
-        ),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: payments.length,
+        itemBuilder: (context, i) {
+          final p = payments[i];
+          return _buildLaborPaymentItem(
+            context,
+            contract,
+            p,
+            isUrdu,
+            fontFamily,
+            isLast: i == payments.length - 1,
+          );
+        },
       ),
     );
   }
@@ -2910,7 +3405,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
           onLongPress: () => _showLaborPaymentActions(contract, p, isUrdu),
           dense: true,
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           minVerticalPadding: 0,
           leading: SizedBox(
             width: 36,
@@ -2942,18 +3437,15 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
             ),
           ),
           subtitle: p.note.isNotEmpty
-              ? Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: UrduAwareText(
-                    p.note,
-                    style: TextStyle(
-                      color: AppTheme.purpleColor,
-                      fontSize: 11,
-                      fontFamily: fontFamily,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+              ? UrduAwareText(
+                  p.note,
+                  style: TextStyle(
+                    color: AppTheme.purpleColor,
+                    fontSize: 11,
+                    fontFamily: fontFamily,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 )
               : null,
           trailing: Column(
@@ -2991,7 +3483,14 @@ class _ContractDetailScreenState extends State<ContractDetailScreen>
     required String text,
     String? fontFamily,
   }) {
-    return Center(
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

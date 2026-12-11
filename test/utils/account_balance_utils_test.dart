@@ -14,6 +14,7 @@ Transaction _transaction({
   double pendingAmount = 0,
   bool receiptFromCounterparty = false,
   String? partnershipId,
+  String? partyLedgerSide,
   String category = 'Sale',
   String description = 'Transaction',
 }) {
@@ -33,6 +34,7 @@ Transaction _transaction({
     pendingAmount: pendingAmount,
     receiptFromCounterparty: receiptFromCounterparty,
     partnershipId: partnershipId,
+    partyLedgerSide: partyLedgerSide,
   );
 }
 
@@ -78,6 +80,45 @@ void main() {
   });
 
   group('AccountBalanceUtils.transactionColumns', () {
+    test('persists party ledger side in transaction maps', () {
+      final transaction = _transaction(
+        id: 'pending-party-entry',
+        type: 'expense',
+        amount: 125,
+        partyLedgerSide: Transaction.partyLedgerPending,
+        date: DateTime(2026, 1, 1),
+      );
+
+      expect(
+        Transaction.fromMap(transaction.toMap()).partyLedgerSide,
+        Transaction.partyLedgerPending,
+      );
+    });
+
+    test('posts a pending project transaction only after choosing its side',
+        () {
+      final pending = _transaction(
+        id: 'pending-party-entry',
+        type: 'expense',
+        amount: 125,
+        partyLedgerSide: Transaction.partyLedgerPending,
+        date: DateTime(2026, 1, 1),
+      );
+      final jama = pending.copyWith(
+        partyLedgerSide: Transaction.partyLedgerJama,
+      );
+      final banam = pending.copyWith(
+        partyLedgerSide: Transaction.partyLedgerBanam,
+      );
+
+      expect(AccountBalanceUtils.transactionColumns(pending).debit, 0);
+      expect(AccountBalanceUtils.transactionColumns(pending).credit, 0);
+      expect(AccountBalanceUtils.transactionColumns(jama).debit, 0);
+      expect(AccountBalanceUtils.transactionColumns(jama).credit, 125);
+      expect(AccountBalanceUtils.transactionColumns(banam).debit, 125);
+      expect(AccountBalanceUtils.transactionColumns(banam).credit, 0);
+    });
+
     test('mirrors both directions of ordinary transactions', () {
       final localIncome = _transaction(
         id: 'local-income',

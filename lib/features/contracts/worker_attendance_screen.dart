@@ -101,19 +101,127 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     final language = Provider.of<LanguageService>(context);
     final isUrdu = language.isUrdu;
     final service = Provider.of<WorkerPayrollService>(context);
+    final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
+    final topPadding = MediaQuery.of(context).padding.top;
+
+    final workerAttendance = service.getAttendanceForWorker(widget.worker.id);
+    final workerRates = service.getRatesForWorker(widget.worker.id);
+    final workerPayments = service.getPaymentsForWorker(widget.worker.id);
+    final presentDays = workerAttendance.fold<double>(
+      0,
+      (total, record) =>
+          total +
+          (record.status == WorkerAttendanceStatus.present
+              ? 1
+              : record.status == WorkerAttendanceStatus.halfDay
+                  ? 0.5
+                  : 0),
+    );
+    final allTimeAdjustments =
+        service.getAdjustmentsForWorker(widget.worker.id);
+    final allTimeEarned = WorkerPayrollCalculator.totalEarned(
+          workerAttendance,
+          workerRates,
+        ) +
+        _adjustmentTotal(
+          allTimeAdjustments,
+          WorkerPayrollAdjustmentType.fixedWork,
+        ) -
+        _adjustmentTotal(
+          allTimeAdjustments,
+          WorkerPayrollAdjustmentType.deduction,
+        );
+    final allTimePaid = workerPayments
+        .where((payment) => payment.type != WorkerWagePaymentType.bonus)
+        .fold(0.0, (total, payment) => total + payment.amount);
+    final outstanding = allTimeEarned - allTimePaid;
+    final rate = service.getRateForDate(widget.worker.id, _selectedDate);
 
     return Directionality(
       textDirection: language.textDirection,
       child: Scaffold(
-        backgroundColor: AppTheme.backgroundColor,
-        appBar: ScreenAppBar(
-          title: isUrdu ? 'حاضری اور اجرت' : 'Attendance & Payroll',
-          isUrdu: isUrdu,
+        backgroundColor: AppTheme.headerCardBg,
+        body: Column(
+          children: [
+            // 1. Top Edge-to-Edge Header
+            Container(
+              color: AppTheme.headerCardBg,
+              padding: EdgeInsets.fromLTRB(8, topPadding + 4, 8, 6),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: IconButtonTheme(
+                      data: AppBarIconButtonTheme.forHeader(onDark: true),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back_rounded),
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: UrduAwareText(
+                              isUrdu
+                                  ? 'حاضری اور اجرت'
+                                  : 'Attendance & Payroll',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: fontFamily,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: isUrdu
+                                ? 'اجرت کی شرح مقرر کریں'
+                                : 'Set wage rate',
+                            icon: Icon(
+                              PhosphorIcons.sliders(PhosphorIconsStyle.bold),
+                              size: 20,
+                            ),
+                            onPressed: () =>
+                                _showWageRateDialog(service, rate, isUrdu),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _workerHeader(
+                    service: service,
+                    rate: rate,
+                    isUrdu: isUrdu,
+                    periodEarned: allTimeEarned,
+                    periodPaid: allTimePaid,
+                    outstanding: outstanding,
+                    presentDays: presentDays,
+                  ),
+                ],
+              ),
+            ),
+
+            // 2. Bottom Content Body with Rounded Top Corners overlapping header
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppTheme.backgroundColor,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: ClipRRect(
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(24)),
+                  child: service.isLoading
+                      ? const Center(
+                          child: CircularProgressIndicator(
+                              color: AppTheme.headerCardBg))
+                      : _buildContent(service, isUrdu),
+                ),
+              ),
+            ),
+          ],
         ),
-        body: service.isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppTheme.slateColor))
-            : _buildContent(service, isUrdu),
       ),
     );
   }
@@ -124,16 +232,34 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     required ValueChanged<String> onChanged,
     bool isNumeric = true,
   }) =>
-      TextField(
-        controller: controller,
-        onChanged: onChanged,
-        keyboardType: isNumeric
-            ? const TextInputType.numberWithOptions(decimal: true)
-            : TextInputType.text,
-        decoration: InputDecoration(
-          labelText: label,
-          isDense: true,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      SizedBox(
+        height: 46,
+        child: TextField(
+          controller: controller,
+          onChanged: onChanged,
+          keyboardType: isNumeric
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.text,
+          decoration: InputDecoration(
+            labelText: label,
+            isDense: true,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            fillColor: Colors.white,
+            filled: true,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: Colors.grey[300]!),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: Colors.grey[300]!),
+            ),
+            focusedBorder: const OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+              borderSide: BorderSide(color: AppTheme.themeColor, width: 1.5),
+            ),
+          ),
         ),
       );
 
@@ -165,162 +291,217 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
         .getAdjustmentsForWorker(widget.worker.id)
         .where((entry) => _withinRange(entry.date, historyStart, historyEnd))
         .toList();
-    final presentDays = workerAttendance.fold<double>(
-      0,
-      (total, record) =>
-          total +
-          (record.status == WorkerAttendanceStatus.present
-              ? 1
-              : record.status == WorkerAttendanceStatus.halfDay
-                  ? 0.5
-                  : 0),
-    );
-    final allTimeAdjustments =
-        service.getAdjustmentsForWorker(widget.worker.id);
-    final allTimeEarned = WorkerPayrollCalculator.totalEarned(
-          workerAttendance,
-          workerRates,
-        ) +
-        _adjustmentTotal(
-          allTimeAdjustments,
-          WorkerPayrollAdjustmentType.fixedWork,
-        ) -
-        _adjustmentTotal(
-          allTimeAdjustments,
-          WorkerPayrollAdjustmentType.deduction,
-        );
-    final allTimePaid = workerPayments
-        .where((payment) => payment.type != WorkerWagePaymentType.bonus)
-        .fold(0.0, (total, payment) => total + payment.amount);
-    final outstanding = allTimeEarned - allTimePaid;
 
     return ListView(
       padding: const EdgeInsets.all(8),
       children: [
-        _workerHeader(
-          service: service,
-          rate: rate,
-          isUrdu: isUrdu,
-          periodEarned: allTimeEarned,
-          periodPaid: allTimePaid,
-          outstanding: outstanding,
-          presentDays: presentDays,
-        ),
-        const SizedBox(height: 8),
         _sectionCard(
           title: isUrdu ? 'روزانہ حاضری' : 'Daily attendance',
           icon: PhosphorIcons.calendarCheck(),
           child: Column(
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: () => _changeDate(-1),
-                    icon: Icon(PhosphorIcons.caretLeft()),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                  Expanded(
-                    child: InkWell(
-                      onTap: _pickDate,
-                      child: Center(
-                        child: UrduAwareText(
-                          Formatters.formatDate(_selectedDate),
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: AppTheme.darkColor,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _changeDate(-1),
+                        icon: Icon(
+                          PhosphorIcons.caretLeft(PhosphorIconsStyle.bold),
+                          size: 16,
+                          color: AppTheme.darkColor,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.all(6),
+                          minimumSize: const Size(32, 32),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _pickDate,
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                PhosphorIcons.calendarBlank(
+                                    PhosphorIconsStyle.bold),
+                                size: 18,
+                                color: AppTheme.themeColor,
+                              ),
+                              const SizedBox(width: 8),
+                              UrduAwareText(
+                                Formatters.formatDate(_selectedDate),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  fontFamily: isUrdu ? 'NooriNastaleeq' : null,
+                                  color: AppTheme.darkColor,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                PhosphorIcons.caretDown(
+                                    PhosphorIconsStyle.bold),
+                                size: 14,
+                                color: Colors.grey.shade600,
+                              ),
+                            ],
                           ),
                         ),
                       ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _selectedDate.isBefore(DateTime.now()) &&
+                                !_sameDay(_selectedDate, DateTime.now())
+                            ? () => _changeDate(1)
+                            : null,
+                        icon: Icon(
+                          PhosphorIcons.caretRight(PhosphorIconsStyle.bold),
+                          size: 16,
+                          color: _selectedDate.isBefore(DateTime.now()) &&
+                                  !_sameDay(_selectedDate, DateTime.now())
+                              ? AppTheme.darkColor
+                              : Colors.grey.shade400,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor:
+                              _selectedDate.isBefore(DateTime.now()) &&
+                                      !_sameDay(_selectedDate, DateTime.now())
+                                  ? Colors.white
+                                  : Colors.grey.shade200,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.all(6),
+                          minimumSize: const Size(32, 32),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 46,
+                      child: DropdownButtonFormField<WorkerAttendanceStatus>(
+                        initialValue: _pendingStatus ??
+                            dateRecord?.status ??
+                            WorkerAttendanceStatus.present,
+                        dropdownColor: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        elevation: 4,
+                        icon: Icon(
+                          PhosphorIcons.caretDown(),
+                          color: AppTheme.themeColor,
+                          size: 16,
+                        ),
+                        style: TextStyle(
+                          color: AppTheme.darkColor,
+                          fontFamily: isUrdu ? 'NooriNastaleeq' : '',
+                          fontSize: 13.5,
+                        ),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                          fillColor: Colors.white,
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12.0),
+                            borderSide: BorderSide(color: Colors.grey[300]!),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12.0),
+                            borderSide: BorderSide(color: Colors.grey[300]!),
+                          ),
+                          focusedBorder: const OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.all(Radius.circular(12.0)),
+                            borderSide: BorderSide(
+                                color: AppTheme.themeColor, width: 1.5),
+                          ),
+                        ),
+                        items: WorkerAttendanceStatus.values
+                            .map(
+                              (status) => DropdownMenuItem(
+                                value: status,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      _statusIcon(status),
+                                      size: 16,
+                                      color: _statusColor(status),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    UrduAwareText(
+                                      _attendanceStatusLabel(status, isUrdu),
+                                      style: TextStyle(
+                                        fontFamily:
+                                            isUrdu ? 'NooriNastaleeq' : '',
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppTheme.darkColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (status) {
+                          if (status != null) {
+                            setState(() => _pendingStatus = status);
+                          }
+                        },
+                      ),
                     ),
                   ),
-                  IconButton(
-                    onPressed: _selectedDate.isBefore(DateTime.now()) &&
-                            !_sameDay(_selectedDate, DateTime.now())
-                        ? () => _changeDate(1)
-                        : null,
-                    icon: Icon(PhosphorIcons.caretRight()),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SizedBox(
+                      height: 46,
+                      child: AppButton(
+                        text: isUrdu ? 'حاضری محفوظ کریں' : 'Save Attendance',
+                        icon: PhosphorIcons.floppyDisk(),
+                        size: AppButtonSize.large,
+                        isFullWidth: true,
+                        color: AppTheme.slateColor,
+                        isLoading: _isSaving,
+                        onPressed: !_hasAttendanceChanged(dateRecord)
+                            ? null
+                            : () => _saveAttendance(
+                                  service,
+                                  _pendingStatus ?? dateRecord!.status,
+                                  isUrdu,
+                                ),
+                      ),
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<WorkerAttendanceStatus>(
-                initialValue: _pendingStatus ??
-                    dateRecord?.status ??
-                    WorkerAttendanceStatus.present,
-                dropdownColor: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                elevation: 6,
-                icon: Icon(
-                  PhosphorIcons.caretDown(),
-                  color: AppTheme.themeColor,
-                  size: 18,
-                ),
-                style: TextStyle(
-                  color: AppTheme.darkColor,
-                  fontFamily: isUrdu ? 'NooriNastaleeq' : '',
-                  fontSize: 14,
-                ),
-                decoration: InputDecoration(
-                  labelText: isUrdu ? 'حاضری کی صورتحال' : 'Attendance status',
-                  labelStyle: TextStyle(
-                    fontFamily: isUrdu ? 'NooriNastaleeq' : '',
-                    color: Colors.grey.shade600,
-                    fontSize: 13,
-                    fontWeight: isUrdu ? FontWeight.bold : FontWeight.normal,
-                  ),
-                  isDense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                  fillColor: Colors.white,
-                  filled: true,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12.0),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12.0),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
-                  ),
-                  focusedBorder: const OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(12.0)),
-                    borderSide:
-                        BorderSide(color: AppTheme.themeColor, width: 1.5),
-                  ),
-                ),
-                items: WorkerAttendanceStatus.values
-                    .map(
-                      (status) => DropdownMenuItem(
-                        value: status,
-                        child: Row(
-                          children: [
-                            Icon(
-                              _statusIcon(status),
-                              size: 18,
-                              color: _statusColor(status),
-                            ),
-                            const SizedBox(width: 8),
-                            UrduAwareText(
-                              _attendanceStatusLabel(status, isUrdu),
-                              style: TextStyle(
-                                fontFamily: isUrdu ? 'NooriNastaleeq' : '',
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.darkColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (status) {
-                  if (status != null) {
-                    setState(() => _pendingStatus = status);
-                  }
-                },
-              ),
               if (rate?.type == WorkerWageType.hourly) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
@@ -343,7 +524,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
               ],
               if (rate?.type == WorkerWageType.pieceRate ||
                   rate?.type == WorkerWageType.fixedWork) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 _workInput(
                   controller: _quantityProducedController,
                   label:
@@ -351,29 +532,6 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
                   onChanged: (_) => setState(() {}),
                 ),
               ],
-              const SizedBox(height: 10),
-              _workInput(
-                controller: _attendanceNoteController,
-                label: isUrdu ? 'کام کی تفصیل / نوٹ' : 'Work details / note',
-                isNumeric: false,
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 12),
-              AppButton(
-                text: isUrdu ? 'حاضری محفوظ کریں' : 'Save attendance',
-                icon: PhosphorIcons.floppyDisk(),
-                size: AppButtonSize.large,
-                isFullWidth: true,
-                color: AppTheme.slateColor,
-                isLoading: _isSaving,
-                onPressed: !_hasAttendanceChanged(dateRecord)
-                    ? null
-                    : () => _saveAttendance(
-                          service,
-                          _pendingStatus ?? dateRecord!.status,
-                          isUrdu,
-                        ),
-              ),
               if (rate == null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -413,62 +571,35 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     required double presentDays,
   }) =>
       Container(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [AppTheme.slateColor, Color(0xFFB77B18)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(18),
+          color: AppTheme.headerCardBg,
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 48),
-                  child: ProfileInfoWidget(
-                    name: widget.worker.name,
-                    phone: widget.worker.phone,
-                    profileImage: widget.worker.profileImage,
-                    category:
-                        widget.worker.profession?.trim().isNotEmpty == true
-                            ? widget.worker.profession!.trim()
-                            : widget.worker.category,
-                    address: widget.worker.address,
-                    isLarge: false,
-                    isCategoryInline: true,
-                    isVerticalCategory: false,
-                    verticalSpacing: 2.0,
-                    phoneVerticalSpacing: 4.0,
-                    textColor: Colors.white,
-                    subtitleColor: Colors.white70,
-                    addressColor: Colors.white70,
-                    categoryColor: Colors.white,
-                    avatarVerticalOffset: -2,
-                    customSize: 42,
-                    borderRadius: 8,
-                  ),
-                ),
-                PositionedDirectional(
-                  top: -2,
-                  end: 0,
-                  child: IconButton(
-                    tooltip: isUrdu ? 'اجرت کی شرح مقرر کریں' : 'Set wage rate',
-                    icon: Icon(
-                      PhosphorIcons.sliders(PhosphorIconsStyle.bold),
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                    onPressed: () => _showWageRateDialog(service, rate, isUrdu),
-                  ),
-                ),
-              ],
+            ProfileInfoWidget(
+              name: widget.worker.name,
+              phone: widget.worker.phone,
+              profileImage: widget.worker.profileImage,
+              category: widget.worker.profession?.trim().isNotEmpty == true
+                  ? widget.worker.profession!.trim()
+                  : widget.worker.category,
+              address: widget.worker.address,
+              isLarge: false,
+              isCategoryInline: true,
+              isVerticalCategory: false,
+              verticalSpacing: 2.0,
+              phoneVerticalSpacing: 2.0,
+              textColor: Colors.white,
+              subtitleColor: Colors.white70,
+              addressColor: Colors.white70,
+              categoryColor: Colors.white,
+              customSize: 36,
+              borderRadius: 8,
             ),
-            const Divider(color: Colors.white24, height: 20),
+            const Divider(color: Colors.white24, height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -621,7 +752,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
     String? trailingText,
   }) =>
       Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
           color: AppTheme.lightColor,
           borderRadius: BorderRadius.circular(16),
@@ -733,7 +864,7 @@ class _WorkerAttendanceScreenState extends State<WorkerAttendanceScreen> {
   Color _statusColor(WorkerAttendanceStatus status) {
     switch (status) {
       case WorkerAttendanceStatus.present:
-        return AppTheme.greenColor;
+        return AppTheme.incomeColor;
       case WorkerAttendanceStatus.halfDay:
         return AppTheme.verifiedGold;
       case WorkerAttendanceStatus.paidLeave:

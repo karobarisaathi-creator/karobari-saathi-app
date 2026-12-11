@@ -5,6 +5,7 @@ import 'package:account_app/core/services/contract_document_service.dart';
 import 'package:account_app/core/services/contract_service.dart';
 import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -100,21 +101,24 @@ class _ContractDocumentsScreenState extends State<ContractDocumentsScreen> {
     return Directionality(
       textDirection: isUrdu ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            icon: Icon(isUrdu ? Icons.arrow_forward : Icons.arrow_back),
-            onPressed: () => Navigator.maybePop(context),
-          ),
-          title: Text(widget.contractTitle),
-          actions: [
-            if (widget.documents.isNotEmpty)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text('${_currentPage + 1}/${widget.documents.length}'),
+        appBar: ThemedAppBar(
+          child: AppBar(
+            leading: IconButton(
+              icon: Icon(isUrdu ? Icons.arrow_forward : Icons.arrow_back),
+              onPressed: () => Navigator.maybePop(context),
+            ),
+            title: Text(widget.contractTitle),
+            actions: [
+              if (widget.documents.isNotEmpty)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child:
+                        Text('${_currentPage + 1}/${widget.documents.length}'),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
         body: PageView.builder(
           itemCount: widget.documents.length,

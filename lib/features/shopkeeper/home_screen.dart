@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/models/stock_movement_model.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/stock_service.dart';
@@ -208,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Directionality(
       textDirection: languageService.textDirection,
       child: Scaffold(
-        backgroundColor: AppTheme.backgroundColor,
+        backgroundColor: AppTheme.headerCardBg,
         body: Column(
           children: [
             _buildHeader(
@@ -229,22 +230,31 @@ class _HomeScreenState extends State<HomeScreen> {
               partySummary.totalPayable,
             ),
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildQuickActions(
-                      context,
-                      isUrdu,
-                      fontFamily,
-                      totalItems,
-                      inventoryHealthScore,
-                      stockService.isLoading,
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: AppTheme.backgroundColor,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                ),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildQuickActions(
+                          context,
+                          isUrdu,
+                          fontFamily,
+                          totalItems,
+                          inventoryHealthScore,
+                          stockService.isLoading,
+                        ),
+                        const SizedBox(height: 8),
+                        const HomeActivityFeed(),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                    const HomeActivityFeed(),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -253,6 +263,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
 
   int? _calculateInventoryHealthScore(StockService stockService) {
     final items = stockService.items
@@ -295,13 +306,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Color _inventoryHealthColor(int? score) {
-    if (score == null) return AppTheme.themeColor;
-    if (score >= 75) return AppTheme.greenColor;
+    if (score == null) return AppTheme.primaryColor;
+    if (score >= 75) return AppTheme.incomeColor;
     if (score >= 50) return AppTheme.verifiedGold;
     return AppTheme.expenseColor;
   }
 
-  // ═══ HEADER (Gradient background with Shop Name & Karobari Saathi Label) ═══
+  // ═══ HEADER ( background with Shop Name & Karobari Saathi Label) ═══
   Widget _buildHeader(
     BuildContext context,
     bool isUrdu,
@@ -394,23 +405,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final topPadding = MediaQuery.of(context).padding.top;
 
     return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppTheme.slateColor,
-            AppTheme.verifiedGold,
-          ],
-        ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
-      ),
-      padding: EdgeInsets.fromLTRB(12, topPadding + 8, 12, 16),
+      color: AppTheme.headerCardBg,
+      padding: EdgeInsets.fromLTRB(12, topPadding + 4, 12, 14),
       child: Column(
         children: [
           // Top Title Bar (Shop Name / Karobari Saathi Label + Business Tools Button)
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.only(bottom: 6),
             child: Row(
               children: [
                 // Shop Name / Karobari Saathi Title
@@ -430,89 +431,72 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 // Business Tools Action Icon
-                IconButton(
-                  icon: Icon(
-                    _isMenuExpanded
-                        ? Icons.close_rounded
-                        : PhosphorIcons.slidersHorizontal(),
-                    color: Colors.white,
-                    size: 22,
+                IconButtonTheme(
+                  data: AppBarIconButtonTheme.forHeader(onDark: true),
+                  child: IconButton(
+                    icon: Icon(
+                      _isMenuExpanded
+                          ? Icons.close_rounded
+                          : PhosphorIcons.slidersHorizontal(),
+                      size: 22,
+                    ),
+                    tooltip: isUrdu ? 'کاروباری ٹولز' : 'Business Tools',
+                    onPressed: () =>
+                        setState(() => _isMenuExpanded = !_isMenuExpanded),
                   ),
-                  tooltip: isUrdu ? 'کاروباری ٹولز' : 'Business Tools',
-                  onPressed: () =>
-                      setState(() => _isMenuExpanded = !_isMenuExpanded),
                 ),
               ],
             ),
           ),
           Container(
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.08),
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.1), width: 1.2),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+                color: Colors.white.withValues(alpha: 0.3),
+                width: 1.2,
+              ),
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14.5),
-              child: Stack(
-                children: [
-                  // Banner White Background
-                  Positioned.fill(
-                    child: _buildHeaderBannerFallback(),
-                  ),
-
-                  // Profile Card Info using ProfileInfoWidget
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: ProfileInfoWidget(
-                      name: profileName,
-                      phone: '',
-                      category: _profession.trim().isEmpty
-                          ? null
-                          : _profession.trim(),
-                      isCategoryInline: true,
-                      categoryColor: Colors.white,
-                      address: locationText,
-                      isVerticalCategory: false,
-                      bottom: _about.trim().isEmpty
-                          ? null
-                          : Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: UrduAwareText(
-                                _about.trim(),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.textSecondary,
-                                  fontFamily: fontFamily,
-                                ),
-                              ),
-                            ),
-                      profileImage: _profileImageUrl,
-                      isLarge: true,
-                      customSize: 48,
-                      borderRadius: 14,
-                      textColor: Colors.white,
-                      subtitleColor: Colors.white70,
-                      onAvatarTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const MasterProfileScreen(),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: ProfileInfoWidget(
+                name: profileName,
+                phone: '',
+                category:
+                    _profession.trim().isEmpty ? null : _profession.trim(),
+                isCategoryInline: true,
+                categoryColor: Colors.white,
+                address: locationText,
+                isVerticalCategory: false,
+                bottom: _about.trim().isEmpty
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: UrduAwareText(
+                          _about.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.white.withValues(alpha: 0.8),
+                            fontFamily: fontFamily,
                           ),
-                        ).then((_) => _loadProfileInfo());
-                      },
+                        ),
+                      ),
+                profileImage: _profileImageUrl,
+                isLarge: true,
+                customSize: 48,
+                borderRadius: 14,
+                textColor: Colors.white,
+                subtitleColor: Colors.white70,
+                onAvatarTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const MasterProfileScreen(),
                     ),
-                  ),
-                ],
+                  ).then((_) => _loadProfileInfo());
+                },
               ),
             ),
           ),
@@ -542,12 +526,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildHeaderBannerFallback() {
-    return Container(
-      color: Colors.white.withValues(alpha: 0.08),
     );
   }
 
@@ -600,9 +578,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   softWrap: false,
                   style: TextStyle(
                     fontFamily: fontFamily,
-                    fontSize: 9.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.bold,
-                    color: Colors.white.withValues(alpha: 0.75),
+                    color: Colors.white.withValues(alpha: 0.95),
                   ),
                 ),
               ],
@@ -627,7 +605,7 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         Row(
           children: [
-            Icon(icon, size: 16, color: AppTheme.themeColor),
+            Icon(icon, size: 16, color: AppTheme.primaryColor),
             const SizedBox(width: 8),
             UrduAwareText(
               title,
@@ -651,12 +629,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     fontFamily: fontFamily,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: AppTheme.themeColor,
+                    color: AppTheme.primaryColor,
                   ),
                 ),
                 const SizedBox(width: 4),
                 const Icon(Icons.chevron_left_rounded,
-                    size: 14, color: AppTheme.themeColor),
+                    size: 14, color: AppTheme.primaryColor),
               ],
             ),
           ),
@@ -697,8 +675,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               !workerService.isHiddenFromDirectory(a.id))
                           .map((a) => a.id);
                       final hiveWorkerIds = workerService.workers
-                          .where((w) =>
-                              !workerService.isHiddenFromDirectory(w.id))
+                          .where(
+                              (w) => !workerService.isHiddenFromDirectory(w.id))
                           .map((w) => w.id);
                       final allWorkerIds = <String>{
                         ...dbWorkerIds,
@@ -713,7 +691,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? 'تمام مزدوروں اور کاریگروں کا ریکارڈ'
                             : 'All workers & technicians record',
                         icon: PhosphorIcons.users(),
-                        color: AppTheme.themeColor,
+                        color: AppTheme.primaryColor,
                         badge: '$workerCount',
                         onTap: () {
                           Navigator.push(
@@ -737,7 +715,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? 'ایک ساتھ تمام مزدوروں کی حاضری'
                         : 'Mark attendance for all workers',
                     icon: PhosphorIcons.calendarCheck(),
-                    color: AppTheme.themeColor,
+                    color: AppTheme.primaryColor,
                     onTap: () {
                       Navigator.push(
                         context,
@@ -774,7 +752,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? 'نیا پروڈکٹ شامل کریں'
                         : 'Add new stock product',
                     icon: Icons.add_circle_outline_rounded,
-                    color: AppTheme.themeColor,
+                    color: AppTheme.primaryColor,
                     onTap: () {
                       Navigator.push(
                         context,
@@ -795,7 +773,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? 'تمام اسٹاک پراڈکٹس کی لسٹ'
                         : 'All inventory stock items',
                     icon: Icons.inventory_2_rounded,
-                    color: AppTheme.themeColor,
+                    color: AppTheme.primaryColor,
                     badge: totalItems > 0 ? '$totalItems' : null,
                     onTap: () {
                       Navigator.push(
@@ -1184,8 +1162,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (tagType == 'bill') {
-      tagBg = AppTheme.themeColor.withValues(alpha: 0.12);
-      tagFg = AppTheme.themeColor;
+      tagBg = AppTheme.primaryColor.withValues(alpha: 0.12);
+      tagFg = AppTheme.primaryColor;
     } else if (tagType == 'order') {
       tagBg = AppTheme.verifiedGold.withValues(alpha: 0.12);
       tagFg = AppTheme.verifiedGold;

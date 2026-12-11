@@ -122,7 +122,7 @@ class WorkerPayrollAdjustmentForm extends StatelessWidget {
                         Icon(
                           PhosphorIcons.checkCircle(),
                           size: 18,
-                          color: AppTheme.greenColor,
+                          color: AppTheme.incomeColor,
                         ),
                         const SizedBox(width: 8),
                         UrduAwareText(

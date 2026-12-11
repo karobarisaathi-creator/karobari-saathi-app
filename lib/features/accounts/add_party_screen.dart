@@ -175,34 +175,36 @@ class _AddPartyScreenState extends State<AddPartyScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: Icon(
-                      isUrdu
-                          ? PhosphorIcons.arrowRight()
-                          : PhosphorIcons.arrowLeft(),
-                      color: AppTheme.darkColor,
-                    ),
-                    onPressed: () => Navigator.pop(context),
-                    tooltip: isUrdu ? 'پیچھے جائیں' : 'Back',
-                  ),
-                  Expanded(
-                    child: UrduAwareText(
-                      widget.partyToEdit != null
-                          ? l10n.editParty
-                          : l10n.addParty,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: fontFamily,
-                        color: AppTheme.darkColor,
+              child: IconButtonTheme(
+                data: AppBarIconButtonTheme.buttonTheme,
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        isUrdu
+                            ? PhosphorIcons.arrowRight()
+                            : PhosphorIcons.arrowLeft(),
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      onPressed: () => Navigator.pop(context),
+                      tooltip: isUrdu ? 'پیچھے جائیں' : 'Back',
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: UrduAwareText(
+                        widget.partyToEdit != null
+                            ? l10n.editParty
+                            : l10n.addParty,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: fontFamily,
+                          color: AppTheme.darkColor,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             Expanded(

@@ -10,13 +10,11 @@ import 'package:account_app/core/models/stock_item_model.dart';
 import 'package:account_app/core/models/stock_movement_model.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/stock_service.dart';
-import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/constants/quick_bill_constants.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/widgets/app_button.dart';
 import 'package:account_app/core/widgets/search_sort_bar.dart';
-import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/utils/formatters.dart';
 import 'package:account_app/features/quick_bill/widgets/quick_bill_item_grid_card.dart';
 import 'quick_bill_preview_screen.dart';
@@ -165,7 +163,6 @@ class _QuickBillItemSelectionScreenState
   }
 
   String _activeCategory = _allCategories;
-  bool _showCategoryStrip = false;
   String _query = '';
   bool _showSearch = false;
   bool _isCustomItemExpanded = false;
@@ -189,24 +186,6 @@ class _QuickBillItemSelectionScreenState
     _customNameCtrl.dispose();
     _customRateCtrl.dispose();
     super.dispose();
-  }
-
-  void _recordRecentItem(String key) {
-    try {
-      final dbService = Provider.of<DatabaseService>(context, listen: false);
-      final recentKeys = List<String>.from(
-        dbService.getSetting('recent_quick_bill_items', defaultValue: <String>[])
-                as List? ??
-            [],
-      );
-      recentKeys.remove(key);
-      recentKeys.insert(0, key);
-      if (recentKeys.length > 25) {
-        recentKeys.removeLast();
-      }
-      dbService.saveSetting('recent_quick_bill_items', recentKeys);
-      if (mounted) setState(() {});
-    } catch (_) {}
   }
 
   // ═════════════════════════════════════════════════════════════
@@ -336,12 +315,6 @@ class _QuickBillItemSelectionScreenState
         isUrdu ? 'پہلے کوئی اشیاء منتخب کریں' : 'Select at least one item',
       );
       return;
-    }
-
-    for (final line in allLines) {
-      if (line.stockItemId != null && line.stockItemId!.isNotEmpty) {
-        _recordRecentItem('stock:${line.stockItemId}');
-      }
     }
 
     final previewRoute = MaterialPageRoute(
@@ -505,64 +478,151 @@ class _QuickBillItemSelectionScreenState
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
-      appBar: ScreenAppBar(
-        title: isUrdu ? 'فوری بل' : 'Quick Bill',
-        isUrdu: isUrdu,
-        showBackButton: false,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: AppTheme.darkColor,
-                backgroundColor: Colors.transparent,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              onPressed: () {
-                setState(() => _showCategoryStrip = !_showCategoryStrip);
-              },
-              icon: Icon(
-                PhosphorIcons.funnel(),
-                size: 15,
-                color: _activeCategory != _allCategories
-                    ? AppTheme.themeColor
-                    : AppTheme.textSecondary,
-              ),
-              label: UrduAwareText(
-                _activeCategory == _allCategories
-                    ? (isUrdu ? 'کیٹگری' : 'Category')
-                    : _formatCategoryLabel(_activeCategory, isUrdu),
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: fontFamily,
-                  color: _activeCategory != _allCategories
-                      ? AppTheme.themeColor
-                      : AppTheme.darkColor,
+      appBar: AppBar(
+        backgroundColor: AppTheme.backgroundColor,
+        foregroundColor: AppTheme.darkColor,
+        elevation: 0,
+        centerTitle: true,
+        automaticallyImplyLeading: false,
+        leadingWidth: 132,
+        leading: totalSelectedCount > 0
+            ? Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Material(
+                  color: AppTheme.primaryColor,
+                  borderRadius: BorderRadius.circular(20),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => _openPreview(stockSelected, isUrdu),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.22),
+                              shape: BoxShape.circle,
+                            ),
+                            child: UrduAwareText(
+                              '$totalSelectedCount',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: UrduAwareText(
+                                Formatters.formatAmountWithCurrency(total),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
+              )
+            : null,
+        title: UrduAwareText(
+          isUrdu ? 'فوری بل' : 'Quick Bill',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            fontFamily: fontFamily,
+            color: AppTheme.darkColor,
+          ),
+        ),
+        actions: [
+          // ── کسٹم آئٹم شامل کریں (Add Custom Item) ──
+          Padding(
+            padding:
+                const EdgeInsets.only(right: 8, left: 2, top: 8, bottom: 8),
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: Color.lerp(
+                  AppTheme.scaffoldBackground,
+                  AppTheme.backgroundColor,
+                  0.45,
+                ),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppTheme.inputBorder.withValues(alpha: 0.24),
+                  width: 0.8,
+                ),
+              ),
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: _isCustomItemExpanded
+                    ? (isUrdu ? 'بند کریں' : 'Close custom item')
+                    : (isUrdu ? 'کسٹم آئٹم شامل کریں' : 'Add custom item'),
+                icon: Icon(
+                  _isCustomItemExpanded
+                      ? Icons.close_rounded
+                      : Icons.add_rounded,
+                  size: 20,
+                  color: AppTheme.darkColor,
+                ),
+                onPressed: () {
+                  setState(() {
+                    if (_isCustomItemExpanded) {
+                      _customNameCtrl.clear();
+                      _customRateCtrl.clear();
+                      _customUnit = null;
+                    }
+                    _isCustomItemExpanded = !_isCustomItemExpanded;
+                  });
+                },
               ),
             ),
           ),
-          IconButton(
-            tooltip: _isCustomItemExpanded
-                ? (isUrdu ? 'بند کریں' : 'Close custom item')
-                : (isUrdu ? 'کسٹم آئٹم شامل کریں' : 'Add custom item'),
-            icon: Icon(
-              _isCustomItemExpanded
-                  ? Icons.close_rounded
-                  : Icons.add_circle_outline_rounded,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: Color.lerp(
+                  AppTheme.scaffoldBackground,
+                  AppTheme.backgroundColor,
+                  0.45,
+                ),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppTheme.inputBorder.withValues(alpha: 0.24),
+                  width: 0.8,
+                ),
+              ),
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: isUrdu ? 'تلاش کریں' : 'Search',
+                icon: Icon(
+                  _showSearch
+                      ? Icons.close_rounded
+                      : PhosphorIcons.magnifyingGlass(),
+                  size: 19,
+                  color: AppTheme.darkColor,
+                ),
+                onPressed: () {
+                  setState(() => _showSearch = !_showSearch);
+                },
+              ),
             ),
-            onPressed: () {
-              setState(() {
-                if (_isCustomItemExpanded) {
-                  _customNameCtrl.clear();
-                  _customRateCtrl.clear();
-                  _customUnit = null;
-                }
-                _isCustomItemExpanded = !_isCustomItemExpanded;
-              });
-            },
           ),
         ],
       ),
@@ -570,6 +630,17 @@ class _QuickBillItemSelectionScreenState
         padding: const EdgeInsets.only(bottom: 24),
         child: Column(
           children: [
+            // ═══ Category Strip (Immediately Below App Bar) ═══
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+              child: _buildCategoryStrip(
+                categories,
+                catalogList,
+                isUrdu,
+                fontFamily,
+              ),
+            ),
+
             // ═══ Slide-Down Custom Item Card Panel (AddEditStockItemScreen style) ═══
             if (_isCustomItemExpanded)
               Padding(
@@ -857,195 +928,44 @@ class _QuickBillItemSelectionScreenState
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                 child: _buildSearchBar(isUrdu, fontFamily),
               ),
-
-            // ═══ Recent Items Horizontal Slider (Left-Right Slider) ═══
-            _buildRecentItemsHorizontalSlider(catalogList, isUrdu, fontFamily),
-
-            // ═══ Category Strip (Toggleable) ═══
-            if (_showCategoryStrip) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                child: _buildCategoryStrip(categories, catalogList, isUrdu, fontFamily),
-              ),
-              const SizedBox(height: 7),
-            ],
-
             // ═══ Items List ═══
             stockService.isLoading
                 ? _buildShimmerItemList(entries.length + _manualItems.length)
                 : (entries.isEmpty && _manualItems.isEmpty)
                     ? _buildEmptyState(isUrdu, fontFamily)
-                    : ((_manualItems.length + entries.length) <= 2
-                        ? ListView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            itemCount: _manualItems.length + entries.length,
-                            itemBuilder: (context, index) {
-                              if (index < _manualItems.length) {
-                                final manualItem = _manualItems[index];
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: AspectRatio(
-                                    aspectRatio: 1.0,
-                                    child: _buildManualItemCard(
-                                      manualItem,
-                                      isUrdu,
-                                      fontFamily,
-                                    ),
-                                  ),
-                                );
-                              }
-                              final e = entries[index - _manualItems.length];
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: AspectRatio(
-                                  aspectRatio: 1.0,
-                                  child: _buildItemCard(
-                                    e,
-                                    isUrdu,
-                                  ),
-                                ),
-                              );
-                            },
-                          )
-                        : GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              childAspectRatio: 0.74,
-                              crossAxisSpacing: 8,
-                              mainAxisSpacing: 8,
-                            ),
-                            itemCount: _manualItems.length + entries.length,
-                            itemBuilder: (context, index) {
-                              // Manual / Custom Items
-                              if (index < _manualItems.length) {
-                                final manualItem = _manualItems[index];
-                                return _buildManualItemCard(
-                                  manualItem,
-                                  isUrdu,
-                                  fontFamily,
-                                );
-                              }
-                              // Stock Catalog Items
-                              final e = entries[index - _manualItems.length];
-                              return _buildItemCard(
-                                e,
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: EdgeInsets.zero,
+                        itemCount: _manualItems.length + entries.length,
+                        itemBuilder: (context, index) {
+                          // Manual / Custom Items
+                          if (index < _manualItems.length) {
+                            final manualItem = _manualItems[index];
+                            return Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                              child: _buildManualItemCard(
+                                manualItem,
                                 isUrdu,
-                              );
-                            },
-                          )),
+                                fontFamily,
+                              ),
+                            );
+                          }
+                          // Stock Catalog Items
+                          final e = entries[index - _manualItems.length];
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                            child: _buildItemCard(
+                              e,
+                              isUrdu,
+                            ),
+                          );
+                        },
+                      ),
           ],
         ),
       ),
-      floatingActionButton: totalSelectedCount > 0
-          ? FloatingActionButton.extended(
-              heroTag: 'quickBillCart',
-              onPressed: () => _openPreview(stockSelected, isUrdu),
-              backgroundColor: AppTheme.slateColor,
-              elevation: 6,
-              icon: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  shape: BoxShape.circle,
-                ),
-                child: UrduAwareText(
-                  '$totalSelectedCount',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              label: UrduAwareText(
-                Formatters.formatAmountWithCurrency(total),
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                ),
-              ),
-            )
-          : null,
     );
-  }
-
-  // ═════════════════════════════════════════════════════════════
-  // Recent Items Horizontal Slider (Left-Right Slider)
-  // ═════════════════════════════════════════════════════════════
-  Widget _buildRecentItemsHorizontalSlider(
-    List<_QuickBillCatalogItem> catalogList,
-    bool isUrdu,
-    String? fontFamily,
-  ) {
-    try {
-      final dbService = Provider.of<DatabaseService>(context, listen: false);
-      final recentKeys = List<String>.from(
-        dbService.getSetting('recent_quick_bill_items', defaultValue: <String>[])
-                as List? ??
-            [],
-      );
-      if (recentKeys.isEmpty) return const SizedBox.shrink();
-
-      final catalogMap = {for (var item in catalogList) item.key: item};
-      final recentItems = <_QuickBillCatalogItem>[];
-      for (final key in recentKeys) {
-        final item = catalogMap[key];
-        if (item != null) recentItems.add(item);
-      }
-
-      if (recentItems.isEmpty) return const SizedBox.shrink();
-
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-            child: Row(
-              children: [
-                Icon(PhosphorIcons.clockCounterClockwise(),
-                    size: 16, color: AppTheme.themeColor),
-                const SizedBox(width: 6),
-                UrduAwareText(
-                  isUrdu ? 'ریسنٹ اشیاء' : 'Recent Items',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.darkColor,
-                    fontFamily: fontFamily,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            height: 180,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              itemCount: recentItems.length,
-              itemBuilder: (context, index) {
-                final e = recentItems[index];
-                return Container(
-                  width: 138,
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  child: _buildItemCard(e, isUrdu),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-      );
-    } catch (_) {
-      return const SizedBox.shrink();
-    }
   }
 
   // ═════════════════════════════════════════════════════════════
@@ -1093,7 +1013,7 @@ class _QuickBillItemSelectionScreenState
   }
 
   // ═════════════════════════════════════════════════════════════
-  // Category Strip (Connected Segmented Bar)
+  // Category Tags
   // ═════════════════════════════════════════════════════════════
   Widget _buildCategoryStrip(
     List<String> categories,
@@ -1105,40 +1025,26 @@ class _QuickBillItemSelectionScreenState
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: Container(
-        height: 36,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(11),
-          child: IntrinsicHeight(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (int i = 0; i < categories.length; i++) ...[
-                  if (i > 0)
-                    Container(width: 1, color: const Color(0xFFE2E8F0)),
-                  _buildCategorySegment(
-                    label: _formatCategoryLabel(categories[i], isUrdu),
-                    count: categories[i] == _allCategories
-                        ? catalogList.length
-                        : catalogList.where((x) => x.category == categories[i]).length,
-                    isActive: categories[i] == _activeCategory,
-                    fontFamily: fontFamily,
-                    onTap: () =>
-                        setState(() {
-                          _activeCategory = categories[i];
-                          _showCategoryStrip = false;
-                        }),
-                  ),
-                ],
-              ],
+      child: Row(
+        children: [
+          for (final category in categories)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _buildCategorySegment(
+                label: _formatCategoryLabel(category, isUrdu),
+                count: category == _allCategories
+                    ? catalogList.length
+                    : catalogList
+                        .where((item) => item.category == category)
+                        .length,
+                isActive: category == _activeCategory,
+                fontFamily: fontFamily,
+                onTap: () => setState(() {
+                  _activeCategory = category;
+                }),
+              ),
             ),
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -1150,44 +1056,59 @@ class _QuickBillItemSelectionScreenState
     required String? fontFamily,
     required VoidCallback onTap,
   }) {
-    return Material(
-      color: isActive ? AppTheme.slateColor : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              UrduAwareText(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
-                  color: isActive ? Colors.white : AppTheme.darkColor,
-                  fontFamily: fontFamily,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? Colors.white.withValues(alpha: 0.25)
-                      : AppTheme.darkColor.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: UrduAwareText(
-                  '$count',
+    return Container(
+      height: 36,
+      decoration: BoxDecoration(
+        color: isActive ? AppTheme.themeColor : AppTheme.scaffoldBackground,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isActive
+              ? AppTheme.themeColor
+              : AppTheme.inputBorder.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                UrduAwareText(
+                  label,
                   style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w900,
-                    color: isActive ? Colors.white : AppTheme.textSecondary,
+                    fontSize: 12,
+                    fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                    color: isActive ? Colors.white : AppTheme.darkColor,
+                    fontFamily: fontFamily,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: isActive
+                        ? Colors.white.withValues(alpha: 0.25)
+                        : AppTheme.backgroundColor,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: UrduAwareText(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w900,
+                      color: isActive ? Colors.white : AppTheme.textSecondary,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1239,9 +1160,6 @@ class _QuickBillItemSelectionScreenState
               ? line.quantity + 1
               : (line.quantity + 1).clamp(0.0, maximum);
         });
-        if (e.stockItemId != null) {
-          _recordRecentItem(e.key);
-        }
       },
       onDecrement: () {
         setState(() =>
@@ -1360,7 +1278,8 @@ class _QuickBillItemSelectionScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: const [
-            SkeletonShimmer(width: double.infinity, height: 90, borderRadius: 12),
+            SkeletonShimmer(
+                width: double.infinity, height: 90, borderRadius: 12),
             SizedBox(height: 7),
             SkeletonShimmer(width: 100, height: 13, borderRadius: 6),
             SizedBox(height: 6),

@@ -225,15 +225,11 @@ class _AppLockSettingsScreenState extends State<AppLockSettingsScreen> {
                 Container(
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [AppTheme.slateColor, AppTheme.verifiedGold],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
+                    color: AppTheme.primaryColor,
                     borderRadius: BorderRadius.circular(20),
                     boxShadow: [
                       BoxShadow(
-                        color: AppTheme.verifiedGold.withValues(alpha: 0.22),
+                        color: AppTheme.primaryColor.withValues(alpha: 0.22),
                         blurRadius: 24,
                         offset: const Offset(0, 12),
                       ),

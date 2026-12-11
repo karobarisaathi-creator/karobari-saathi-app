@@ -654,17 +654,20 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
         title: isUrdu ? 'بل کا پریویو' : 'Bill Preview',
         isUrdu: isUrdu,
         actions: [
-          IconButton(
-            tooltip: _isDiscountExpanded
-                ? (isUrdu ? 'رعایت بند کریں' : 'Close discount')
-                : (isUrdu ? 'رعایت' : 'Discount'),
-            icon: Icon(
-              _isDiscountExpanded ? Icons.close_rounded : PhosphorIcons.tag(),
-              color: AppTheme.themeColor,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4.0),
+            child: IconButton(
+              tooltip: _isDiscountExpanded
+                  ? (isUrdu ? 'رعایت بند کریں' : 'Close discount')
+                  : (isUrdu ? 'رعایت' : 'Discount'),
+              icon: Icon(
+                _isDiscountExpanded ? Icons.close_rounded : PhosphorIcons.tag(),
+                color: AppTheme.themeColor,
+              ),
+              onPressed: () {
+                setState(() => _isDiscountExpanded = !_isDiscountExpanded);
+              },
             ),
-            onPressed: () {
-              setState(() => _isDiscountExpanded = !_isDiscountExpanded);
-            },
           ),
         ],
       ),
@@ -678,7 +681,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
                 : CrossFadeState.showFirst,
             firstChild: const SizedBox.shrink(),
             secondChild: Container(
-              margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               decoration: BoxDecoration(
                 color: const Color(0xFFFAF5EC),
                 borderRadius: BorderRadius.circular(16),
@@ -742,7 +745,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
 
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
               children: [
                 Container(
                   decoration: BoxDecoration(
@@ -780,14 +783,12 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
                                 onView: _pickCustomer,
                                 onMessage: () {},
                                 showActions: false,
-                                margin: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 10),
+                                margin: const EdgeInsets.all(8),
                                 showCard: false,
                               )
                             else
                               Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 10),
+                                padding: const EdgeInsets.all(8),
                                 child: _buildPickPartyPlaceholder(
                                     isUrdu, fontFamily),
                               ),
@@ -816,7 +817,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
   // ═════════════════════════════════════════════════════════
   Widget _buildBillNumberCard(bool isUrdu, String? fontFamily) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.all(8),
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -949,8 +950,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
                 // Customer Paid Row (if _mode == _PayMode.partial) — AT THE VERY BOTTOM OF TOTALS
                 if (_mode == _PayMode.partial) ...[
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.all(8),
                     decoration: const BoxDecoration(
                       border: Border(top: BorderSide(color: Color(0xFFEEF1F5))),
                     ),
@@ -1040,7 +1040,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
 
   Widget _buildItemRow(QuickBillCartLine line, String? fontFamily) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      padding: const EdgeInsets.all(8),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Color(0xFFEEF1F5))),
       ),
@@ -1101,7 +1101,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
     String? fontFamily,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.all(8),
       child: Row(
         children: [
           Expanded(
@@ -1136,7 +1136,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
         : null;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.all(8),
       child: Row(
         children: [
           Icon(
@@ -1177,7 +1177,7 @@ class _QuickBillPreviewScreenState extends State<QuickBillPreviewScreen> {
 
   Widget _buildGrandTotalLine(bool isUrdu, String? fontFamily) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: AppTheme.incomeColor.withValues(alpha: 0.09),
       ),

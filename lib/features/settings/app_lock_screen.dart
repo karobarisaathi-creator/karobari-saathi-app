@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/security_service.dart';
@@ -130,18 +131,19 @@ class _AppLockScreenState extends State<AppLockScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           backgroundColor: Colors.white,
           title: Row(children: [
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: AppTheme.slateColor.withValues(alpha: 0.1),
+                color: AppTheme.primaryColor.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
               child: Icon(
                 PhosphorIcons.envelopeSimple(),
-                color: AppTheme.verifiedGold,
+                color: AppTheme.primaryColor,
               ),
             ),
             const SizedBox(width: 12),
@@ -194,7 +196,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(
-                        color: AppTheme.verifiedGold,
+                        color: AppTheme.primaryColor,
                         width: 2,
                       ),
                     ),
@@ -219,7 +221,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                 UrduAwareText(
                   errorText!,
                   style: const TextStyle(
-                    color: AppTheme.redColor,
+                    color: Colors.red,
                     fontSize: 12,
                   ),
                 ),
@@ -228,8 +230,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
           ),
           actions: [
             TextButton(
-              onPressed:
-                  isBusy ? null : () => Navigator.pop(dialogContext),
+              onPressed: isBusy ? null : () => Navigator.pop(dialogContext),
               child: UrduAwareText(
                 isUrdu ? 'منسوخ' : 'Cancel',
                 style: TextStyle(fontFamily: fontFamily),
@@ -237,7 +238,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.verifiedGold,
+                backgroundColor: AppTheme.primaryColor,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -352,11 +353,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [AppTheme.slateColor, AppTheme.verifiedGold],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: AppTheme.primaryColor,
         ),
         child: SafeArea(
           child: Column(
@@ -367,17 +364,19 @@ class _AppLockScreenState extends State<AppLockScreen> {
                       Navigator.canPop(context)) &&
                   _newPinCache == null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_rounded,
-                            color: Colors.white),
-                      ),
-                    ],
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: IconButtonTheme(
+                    data: AppBarIconButtonTheme.forHeader(onDark: true),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               else
@@ -433,8 +432,8 @@ class _AppLockScreenState extends State<AppLockScreen> {
                     ),
                     const SizedBox(height: 6),
                     Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 4),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(20),
@@ -462,11 +461,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [AppTheme.slateColor, AppTheme.verifiedGold],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: AppTheme.primaryColor,
                   borderRadius: BorderRadius.zero,
                   boxShadow: [
                     BoxShadow(
@@ -513,22 +508,17 @@ class _AppLockScreenState extends State<AppLockScreen> {
                           final isFilled = index < _enteredPin.length;
                           return AnimatedContainer(
                             duration: const Duration(milliseconds: 180),
-                            margin:
-                                const EdgeInsets.symmetric(horizontal: 10),
+                            margin: const EdgeInsets.symmetric(horizontal: 10),
                             width: 16,
                             height: 16,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: isFilled
-                                  ? (_isError
-                                      ? AppTheme.redColor
-                                      : Colors.white)
+                                  ? (_isError ? Colors.red : Colors.white)
                                   : Colors.white.withValues(alpha: 0.3),
                               border: Border.all(
                                 color: isFilled
-                                    ? (_isError
-                                        ? AppTheme.redColor
-                                        : Colors.white)
+                                    ? (_isError ? Colors.red : Colors.white)
                                     : Colors.white.withValues(alpha: 0.5),
                                 width: 1.5,
                               ),
@@ -548,7 +538,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
                               key: const ValueKey('pin-error'),
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                color: AppTheme.redColor,
+                                color: Colors.red,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 fontFamily: fontFamily,
@@ -603,9 +593,12 @@ class _AppLockScreenState extends State<AppLockScreen> {
                         !_isRecoveringPin) ...[
                       const SizedBox(height: 16),
                       TextButton(
-                        onPressed: () => _showForgotPinDialog(context, isUrdu, fontFamily),
+                        onPressed: () =>
+                            _showForgotPinDialog(context, isUrdu, fontFamily),
                         child: UrduAwareText(
-                          isUrdu ? 'پن بھول گئے؟ (ای میل کے ذریعے بحال کریں)' : 'Forgot PIN? (Recover via Email)',
+                          isUrdu
+                              ? 'پن بھول گئے؟ (ای میل کے ذریعے بحال کریں)'
+                              : 'Forgot PIN? (Recover via Email)',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 13,

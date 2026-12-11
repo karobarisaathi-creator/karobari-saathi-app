@@ -527,7 +527,7 @@ class _BackupScreenState extends State<BackupScreen> {
                   isUrdu ? 'حاضری و اجرت' : 'Attendance & Payroll',
                   _backupInfo['totalWorkerPayrollRecords']?.toString() ?? '0',
                   PhosphorIcons.userList(PhosphorIconsStyle.fill),
-                  AppTheme.greenColor,
+                  AppTheme.incomeColor,
                   isUrdu,
                 ),
                 _buildStatTile(

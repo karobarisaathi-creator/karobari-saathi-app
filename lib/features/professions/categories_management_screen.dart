@@ -36,15 +36,47 @@ class CategoriesManagementScreen extends StatefulWidget {
   });
 
   @override
-  _CategoriesManagementScreenState createState() =>
+  State<CategoriesManagementScreen> createState() =>
       _CategoriesManagementScreenState();
 }
 
 class _CategoriesManagementScreenState
     extends State<CategoriesManagementScreen> {
-  late List<String> _categories;
-  late List<String> _originalCategories;
+  final List<String> _incomeCategories = [];
+  final List<String> _expenseCategories = [];
+  late List<String> _originalIncomeCategories;
+  late List<String> _originalExpenseCategories;
   bool _isSaving = false;
+
+  static const List<Color> _incomeShades = [
+    Color(0xFF059669), // Emerald 600
+    Color(0xFF10B981), // Emerald 500
+    Color(0xFF047857), // Emerald 700
+    Color(0xFF16A34A), // Green 600
+    Color(0xFF0D9488), // Teal 600
+    Color(0xFF15803D), // Green 700
+    Color(0xFF065F46), // Emerald 800
+    Color(0xFF14B8A6), // Teal 500
+  ];
+
+  static const List<Color> _expenseShades = [
+    Color(0xFFDC2626), // Red 600
+    Color(0xFFEF4444), // Red 500
+    Color(0xFFB91C1C), // Red 700
+    Color(0xFFE11D48), // Rose 600
+    Color(0xFFEA580C), // Orange-Red 600
+    Color(0xFFBE123C), // Rose 700
+    Color(0xFF991B1B), // Red 800
+    Color(0xFFF43F5E), // Rose 500
+  ];
+
+  Color _getIncomeCategoryColor(int index) {
+    return _incomeShades[index % _incomeShades.length];
+  }
+
+  Color _getExpenseCategoryColor(int index) {
+    return _expenseShades[index % _expenseShades.length];
+  }
 
   @override
   void initState() {
@@ -53,26 +85,61 @@ class _CategoriesManagementScreenState
   }
 
   void _loadCategories() {
-    // پرانے سابقے (INC: / EXP:) صاف کریں
-    _originalCategories = widget.categories
-        .map((c) {
-      if (c.startsWith('INC:')) return c.substring(4);
-      if (c.startsWith('EXP:')) return c.substring(4);
-      return c;
-    })
-        .toSet()
-        .toList();
+    _incomeCategories.clear();
+    _expenseCategories.clear();
 
-    _categories = List.from(_originalCategories);
+    final List<String> rawCats = widget.categories;
 
-    // اگر خالی ہو تو ڈیفالٹ
-    if (_categories.isEmpty && widget.useDefaultCategories) {
-      _categories = ProfessionsConfig.defaultCategories(
+    for (final raw in rawCats) {
+      bool isInc = raw.startsWith('INC:');
+      bool isExp = raw.startsWith('EXP:');
+      var clean = raw;
+      if (isInc) clean = clean.substring(4);
+      if (isExp) clean = clean.substring(4);
+      clean = clean.trim();
+      if (clean.isEmpty) continue;
+
+      if (isInc) {
+        if (!_incomeCategories.contains(clean)) _incomeCategories.add(clean);
+      } else if (isExp) {
+        if (!_expenseCategories.contains(clean)) _expenseCategories.add(clean);
+      } else {
+        final lower = clean.toLowerCase();
+        if (lower.contains('آمدنی') ||
+            lower.contains('فروخت') ||
+            lower.contains('income') ||
+            lower.contains('sales') ||
+            lower.contains('revenue')) {
+          if (!_incomeCategories.contains(clean)) _incomeCategories.add(clean);
+        } else {
+          if (!_expenseCategories.contains(clean)) _expenseCategories.add(clean);
+        }
+      }
+    }
+
+    if (_incomeCategories.isEmpty &&
+        _expenseCategories.isEmpty &&
+        widget.useDefaultCategories) {
+      final defaults = ProfessionsConfig.defaultCategories(
         widget.categoryType,
         isUrdu: widget.isUrdu,
       );
-      _originalCategories = List.from(_categories);
+      for (final cat in defaults) {
+        final lower = cat.toLowerCase();
+        if (lower.contains('آمدنی') ||
+            lower.contains('فروخت') ||
+            lower.contains('income') ||
+            lower.contains('sales') ||
+            lower.contains('revenue')) {
+          if (!_incomeCategories.contains(cat)) _incomeCategories.add(cat);
+        } else {
+          if (!_expenseCategories.contains(cat)) _expenseCategories.add(cat);
+        }
+      }
     }
+
+    _originalIncomeCategories = List.from(_incomeCategories);
+    _originalExpenseCategories = List.from(_expenseCategories);
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -84,8 +151,8 @@ class _CategoriesManagementScreenState
       final db = Provider.of<DatabaseService>(context, listen: false);
       return db.transactions
           .where((t) =>
-      t.professionId == widget.professionId &&
-          _cleanCategory(t.category) == categoryName)
+              t.professionId == widget.professionId &&
+              _cleanCategory(t.category) == categoryName)
           .length;
     } catch (_) {
       return 0;
@@ -113,7 +180,7 @@ class _CategoriesManagementScreenState
         context: context,
         builder: (ctx) => AlertDialog(
           shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
               Icon(PhosphorIcons.warning(PhosphorIconsStyle.fill),
@@ -121,9 +188,7 @@ class _CategoriesManagementScreenState
               const SizedBox(width: 8),
               Expanded(
                 child: UrduAwareText(
-                  widget.isUrdu
-                      ? 'زمرہ استعمال ہو رہا ہے'
-                      : 'Category in use',
+                  widget.isUrdu ? 'زمرہ استعمال ہو رہا ہے' : 'Category in use',
                   style: const TextStyle(
                       fontWeight: FontWeight.bold, fontSize: 15),
                 ),
@@ -194,7 +259,7 @@ class _CategoriesManagementScreenState
         context: context,
         builder: (ctx) => AlertDialog(
           shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: UrduAwareText(
             widget.isUrdu ? 'زمرہ حذف کریں؟' : 'Delete category?',
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
@@ -225,6 +290,11 @@ class _CategoriesManagementScreenState
     }
   }
 
+  bool get _hasChanges {
+    return !_listEquals(_incomeCategories, _originalIncomeCategories) ||
+        !_listEquals(_expenseCategories, _originalExpenseCategories);
+  }
+
   // ═══════════════════════════════════════════════════════════
   // BUILD
   // ═══════════════════════════════════════════════════════════
@@ -232,9 +302,7 @@ class _CategoriesManagementScreenState
   Widget build(BuildContext context) {
     final fontFamily = widget.isUrdu ? 'NooriNastaleeq' : null;
     final fontWeight = widget.isUrdu ? FontWeight.bold : FontWeight.normal;
-
-    // تبدیلی کا پتہ لگائیں
-    final bool hasChanges = !_listEquals(_categories, _originalCategories);
+    final totalCategories = _incomeCategories.length + _expenseCategories.length;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
@@ -244,28 +312,29 @@ class _CategoriesManagementScreenState
         actions: [
           IconButton(
             tooltip: widget.isUrdu ? 'محفوظ کریں' : 'Save categories',
-            onPressed: (_isSaving || !hasChanges) ? null : _saveCategories,
+            onPressed: (_isSaving || !_hasChanges) ? null : _saveCategories,
             icon: _isSaving
                 ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : Icon(
-              Icons.check,
-              color: hasChanges
-                  ? AppTheme.themeColor
-                  : AppTheme.textSecondary,
-            ),
+                    Icons.check,
+                    color: _hasChanges
+                        ? AppTheme.themeColor
+                        : AppTheme.textSecondary,
+                  ),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // انفو باکس
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Container(
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // انفو باکس
+            Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppTheme.themeColor.withValues(alpha: 0.1),
@@ -292,18 +361,16 @@ class _CategoriesManagementScreenState
                 ],
               ),
             ),
-          ),
+            const SizedBox(height: 12),
 
-          // کاؤنٹ بیج
-          if (_categories.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
+            // کاؤنٹ بیج
+            if (totalCategories > 0)
+              Row(
                 children: [
                   UrduAwareText(
                     widget.isUrdu
-                        ? 'کل ${_categories.length} زمرے'
-                        : '${_categories.length} categories',
+                        ? 'کل $totalCategories زمرے'
+                        : '$totalCategories categories',
                     style: TextStyle(
                       fontFamily: fontFamily,
                       fontSize: 11.5,
@@ -311,7 +378,7 @@ class _CategoriesManagementScreenState
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (hasChanges) ...[
+                  if (_hasChanges) ...[
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -333,155 +400,313 @@ class _CategoriesManagementScreenState
                   ],
                 ],
               ),
+
+            const SizedBox(height: 14),
+
+            // 1. آمدنی کے زمرے (Income Categories Section)
+            _buildCategorySection(
+              title: widget.isUrdu ? 'آمدنی کے زمرے' : 'Income Categories',
+              icon: PhosphorIcons.arrowDownLeft(),
+              color: AppTheme.incomeColor,
+              categories: _incomeCategories,
+              isIncome: true,
+              fontFamily: fontFamily,
+              fontWeight: fontWeight,
             ),
 
-          const SizedBox(height: 8),
+            const SizedBox(height: 16),
+            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            const SizedBox(height: 16),
 
-          // لسٹ
-          Expanded(
-            child: _categories.isEmpty
-                ? _buildEmptyState(fontFamily)
-                : ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              itemCount: _categories.length,
-              itemBuilder: (context, index) {
-                final cat = _categories[index];
-                return Container(
-                  margin: const EdgeInsets.symmetric(vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                        color: const Color(0xFFE5E7EB), width: 1),
-                    boxShadow: [
-                      BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.02),
-                          blurRadius: 5)
-                    ],
-                  ),
-                  child: ListTile(
-                    contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16),
-                    title: UrduAwareText(cat,
-                        style: TextStyle(
-                            fontFamily: fontFamily,
-                            fontWeight: fontWeight,
-                            fontSize: 15)),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.remove_circle_outline,
-                          color: Colors.red, size: 20),
-                      onPressed: () async {
-                        final confirmed =
-                        await _confirmDeleteCategory(cat);
-                        if (confirmed && mounted) {
-                          setState(() => _categories.removeAt(index));
-                        }
-                      },
-                    ),
-                  ),
-                );
-              },
+            // 2. اخراجات کے زمرے (Expense Categories Section)
+            _buildCategorySection(
+              title: widget.isUrdu ? 'اخراجات کے زمرے' : 'Expense Categories',
+              icon: PhosphorIcons.arrowUpRight(),
+              color: AppTheme.expenseColor,
+              categories: _expenseCategories,
+              isIncome: false,
+              fontFamily: fontFamily,
+              fontWeight: fontWeight,
             ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'categoryAdd',
-        onPressed: _showAddCategoryDialog,
-        backgroundColor: AppTheme.darkColor,
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: UrduAwareText(widget.isUrdu ? 'نیا زمرہ' : 'Add Category',
-            style: TextStyle(fontFamily: fontFamily, color: Colors.white)),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildEmptyState(String? fontFamily) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
+  Widget _buildCategorySection({
+    required String title,
+    required IconData icon,
+    required Color color,
+    required List<String> categories,
+    required bool isIncome,
+    required String? fontFamily,
+    required FontWeight fontWeight,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, size: 16, color: color),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: UrduAwareText(
+                '$title (${categories.length})',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => _showAddCategoryDialog(defaultIsIncome: isIncome),
+              icon: Icon(Icons.add, size: 16, color: color),
+              label: UrduAwareText(
+                widget.isUrdu ? 'نیا' : 'Add',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        if (categories.isEmpty)
           Container(
-            width: 72,
-            height: 72,
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppTheme.themeColor.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(20),
+              color: color.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: color.withValues(alpha: 0.15)),
             ),
-            child: Icon(Icons.category_outlined,
-                size: 32, color: AppTheme.themeColor),
-          ),
-          const SizedBox(height: 14),
-          UrduAwareText(
-            widget.isUrdu ? 'کوئی زمرہ نہیں' : 'No categories yet',
-            style: TextStyle(
-              fontFamily: fontFamily,
-              color: AppTheme.textSecondary,
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
+            child: Center(
+              child: UrduAwareText(
+                widget.isUrdu
+                    ? 'کوئی زمرہ شامل نہیں ہوا'
+                    : 'No categories added yet',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                  fontFamily: fontFamily,
+                ),
+              ),
             ),
+          )
+        else
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: categories.length,
+            itemBuilder: (context, index) {
+              final cat = categories[index];
+              final itemColor = isIncome
+                  ? _getIncomeCategoryColor(index)
+                  : _getExpenseCategoryColor(index);
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: itemColor.withValues(alpha: 0.3),
+                    width: 1,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: itemColor.withValues(alpha: 0.04),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    )
+                  ],
+                ),
+                child: ListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  leading: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: itemColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      isIncome
+                          ? PhosphorIcons.arrowDownLeft()
+                          : PhosphorIcons.arrowUpRight(),
+                      size: 14,
+                      color: itemColor,
+                    ),
+                  ),
+                  title: UrduAwareText(
+                    cat,
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13.5,
+                      color: AppTheme.darkColor,
+                    ),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.remove_circle_outline,
+                        color: Colors.red, size: 18),
+                    onPressed: () async {
+                      final confirmed = await _confirmDeleteCategory(cat);
+                      if (confirmed && mounted) {
+                        setState(() {
+                          categories.removeAt(index);
+                        });
+                      }
+                    },
+                  ),
+                ),
+              );
+            },
           ),
-          const SizedBox(height: 8),
-          UrduAwareText(
-            widget.isUrdu
-                ? 'نیا زمرہ شامل کرنے کے لیے نیچے بٹن دبائیں'
-                : 'Tap the button below to add a category',
-            style: TextStyle(
-              fontFamily: fontFamily,
-              color: AppTheme.textSecondary,
-              fontSize: 11.5,
-            ),
-          ),
-        ],
-      ),
+      ],
     );
   }
 
   // ═══════════════════════════════════════════════════════════
   // نیا زمرہ ڈائلاگ
   // ═══════════════════════════════════════════════════════════
-  void _showAddCategoryDialog() {
+  void _showAddCategoryDialog({bool defaultIsIncome = false}) {
     final TextEditingController controller = TextEditingController();
     final fontFamily = widget.isUrdu ? 'NooriNastaleeq' : null;
+    bool isIncome = defaultIsIncome;
 
     showDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: UrduAwareText(widget.isUrdu ? 'نیا زمرہ' : 'New Category',
-            style: TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.bold)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: TextStyle(fontFamily: fontFamily),
-          decoration: InputDecoration(
-            hintText: widget.isUrdu
-                ? 'زمرہ کا نام لکھیں...'
-                : 'Enter category name...',
-            hintStyle: TextStyle(fontFamily: fontFamily, fontSize: 13),
-            border: const OutlineInputBorder(),
-            contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: UrduAwareText(
+            widget.isUrdu ? 'نیا زمرہ شامل کریں' : 'Add New Category',
+            style: TextStyle(
+                fontFamily: fontFamily, fontWeight: FontWeight.bold),
           ),
-          onSubmitted: (value) {
-            _handleAddCategory(dialogContext, controller, fontFamily);
-          },
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: UrduAwareText(widget.isUrdu ? 'منسوخ' : 'Cancel')),
-          ElevatedButton(
-            onPressed: () =>
-                _handleAddCategory(dialogContext, controller, fontFamily),
-            style:
-            ElevatedButton.styleFrom(backgroundColor: AppTheme.darkColor),
-            child: UrduAwareText(
-              widget.isUrdu ? 'شامل کریں' : 'Add',
-              style: const TextStyle(color: Colors.white),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Type Selector Chips (Income vs Expense)
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => setDialogState(() => isIncome = true),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isIncome
+                              ? AppTheme.incomeColor
+                              : AppTheme.incomeColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.incomeColor),
+                        ),
+                        alignment: Alignment.center,
+                        child: UrduAwareText(
+                          widget.isUrdu ? 'آمدنی' : 'Income',
+                          style: TextStyle(
+                            fontFamily: fontFamily,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: isIncome
+                                ? Colors.white
+                                : AppTheme.incomeColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => setDialogState(() => isIncome = false),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: !isIncome
+                              ? AppTheme.expenseColor
+                              : AppTheme.expenseColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.expenseColor),
+                        ),
+                        alignment: Alignment.center,
+                        child: UrduAwareText(
+                          widget.isUrdu ? 'خرچ' : 'Expense',
+                          style: TextStyle(
+                            fontFamily: fontFamily,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: !isIncome
+                                ? Colors.white
+                                : AppTheme.expenseColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                style: TextStyle(fontFamily: fontFamily),
+                decoration: InputDecoration(
+                  hintText: widget.isUrdu
+                      ? 'زمرہ کا نام لکھیں...'
+                      : 'Enter category name...',
+                  hintStyle: TextStyle(fontFamily: fontFamily, fontSize: 13),
+                  border: const OutlineInputBorder(),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                ),
+                onSubmitted: (value) {
+                  _handleAddCategory(
+                      dialogContext, controller, isIncome, fontFamily);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: UrduAwareText(widget.isUrdu ? 'منسوخ' : 'Cancel')),
+            ElevatedButton(
+              onPressed: () => _handleAddCategory(
+                  dialogContext, controller, isIncome, fontFamily),
+              style: ElevatedButton.styleFrom(
+                backgroundColor:
+                    isIncome ? AppTheme.incomeColor : AppTheme.expenseColor,
+              ),
+              child: UrduAwareText(
+                widget.isUrdu ? 'شامل کریں' : 'Add',
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ).whenComplete(() {
       Future.delayed(const Duration(milliseconds: 500), () {
@@ -491,15 +716,18 @@ class _CategoriesManagementScreenState
   }
 
   void _handleAddCategory(
-      BuildContext dialogContext,
-      TextEditingController controller,
-      String? fontFamily,
-      ) {
+    BuildContext dialogContext,
+    TextEditingController controller,
+    bool isIncome,
+    String? fontFamily,
+  ) {
     final name = controller.text.trim();
     if (name.isEmpty) return;
 
-    if (_categories.any(
-            (category) => category.trim().toLowerCase() == name.toLowerCase())) {
+    final targetList = isIncome ? _incomeCategories : _expenseCategories;
+
+    if (targetList
+        .any((c) => c.trim().toLowerCase() == name.toLowerCase())) {
       AppToast.error(
         context,
         widget.isUrdu
@@ -509,7 +737,9 @@ class _CategoriesManagementScreenState
       return;
     }
 
-    setState(() => _categories.add(name));
+    setState(() {
+      targetList.add(name);
+    });
     Navigator.pop(dialogContext);
   }
 
@@ -517,15 +747,23 @@ class _CategoriesManagementScreenState
   // محفوظ کریں (حذف شدہ کی تصدیق کے ساتھ)
   // ═══════════════════════════════════════════════════════════
   Future<void> _saveCategories() async {
-    // حذف شدہ زمروں کی جانچ
-    final removed = _originalCategories
-        .where((c) => !_categories.contains(c))
-        .toList();
+    final List<String> finalCategories = [
+      ..._incomeCategories.map((c) => 'INC:$c'),
+      ..._expenseCategories.map((c) => 'EXP:$c'),
+    ];
 
-    if (removed.isNotEmpty && widget.professionId != null) {
+    final removedClean = <String>[];
+    for (final orig in _originalIncomeCategories) {
+      if (!_incomeCategories.contains(orig)) removedClean.add(orig);
+    }
+    for (final orig in _originalExpenseCategories) {
+      if (!_expenseCategories.contains(orig)) removedClean.add(orig);
+    }
+
+    if (removedClean.isNotEmpty && widget.professionId != null) {
       // چیک کریں کہ حذف شدہ زمرے استعمال ہو رہے ہیں یا نہیں
       final usedRemoved = <String, int>{};
-      for (final cat in removed) {
+      for (final cat in removedClean) {
         final count = await _countUsages(cat);
         if (count > 0) usedRemoved[cat] = count;
       }
@@ -535,7 +773,7 @@ class _CategoriesManagementScreenState
           context: context,
           builder: (ctx) => AlertDialog(
             shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: Row(
               children: [
                 Icon(PhosphorIcons.warning(PhosphorIconsStyle.fill),
@@ -564,25 +802,25 @@ class _CategoriesManagementScreenState
                 ),
                 const SizedBox(height: 10),
                 ...usedRemoved.entries.map((e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
-                    children: [
-                      Icon(PhosphorIcons.dot(),
-                          size: 14, color: AppTheme.expenseColor),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: UrduAwareText(
-                          '${e.key} — ${e.value} ${widget.isUrdu ? "ٹرانزیکشنز" : "transactions"}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.darkColor,
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Icon(PhosphorIcons.dot(),
+                              size: 14, color: AppTheme.expenseColor),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: UrduAwareText(
+                              '${e.key} — ${e.value} ${widget.isUrdu ? "ٹرانزیکشنز" : "transactions"}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.darkColor,
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
-                )),
+                    )),
               ],
             ),
             actions: [
@@ -611,7 +849,7 @@ class _CategoriesManagementScreenState
 
     setState(() => _isSaving = true);
     try {
-      await widget.onCategoriesUpdated(_categories);
+      await widget.onCategoriesUpdated(finalCategories);
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (!mounted) return;

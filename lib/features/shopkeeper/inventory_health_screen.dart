@@ -568,7 +568,7 @@ class _InventoryHealthScreenState extends State<InventoryHealthScreen> {
     final statusColor = !hasItems
         ? AppTheme.themeColor
         : score >= 75
-            ? AppTheme.greenColor
+            ? AppTheme.incomeColor
             : score >= 50
                 ? AppTheme.verifiedGold
                 : AppTheme.expenseColor;

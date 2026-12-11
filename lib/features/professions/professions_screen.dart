@@ -65,7 +65,8 @@ class _ProfessionsScreenState extends State<ProfessionsScreen> {
         actions: [
           IconButton(
             onPressed: () => _showAddProfessionDialog(context, isUrdu),
-            icon: Icon(PhosphorIcons.plusCircle()),
+            icon: const Icon(Icons.add_rounded, size: 20),
+            tooltip: isUrdu ? 'پیشہ شامل کریں' : 'Add Profession',
           ),
         ],
       ),

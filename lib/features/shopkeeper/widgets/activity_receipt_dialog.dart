@@ -1,7 +1,9 @@
+import 'package:account_app/core/models/account_model.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/models/notification_model.dart';
+import 'package:account_app/core/models/transaction_model.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/utils/formatters.dart';
 import 'package:account_app/core/widgets/profile_info_widget.dart';
@@ -11,31 +13,61 @@ import 'home_activity_message.dart';
 
 /// Activity Receipt Dialog Content — receipt style pop-up with jagged cut edges
 class ActivityReceiptDialog extends StatelessWidget {
-  final AppNotification notification;
+  final AppNotification? notification;
+  final Transaction? transaction;
+  final Account? account;
   final bool isUrdu;
   final VoidCallback? onAddToLedger;
+  final VoidCallback? onEdit;
 
   const ActivityReceiptDialog({
     super.key,
-    required this.notification,
+    this.notification,
+    this.transaction,
+    this.account,
     required this.isUrdu,
     this.onAddToLedger,
-  });
+    this.onEdit,
+  }) : assert(notification != null || transaction != null);
 
   @override
   Widget build(BuildContext context) {
-    final data = notification.data ?? const <String, dynamic>{};
-    final senderName =
-        data['senderName']?.toString() ?? (isUrdu ? 'صارف' : 'A user');
+    final localTransaction = transaction;
+    final data = localTransaction == null
+        ? notification!.data ?? const <String, dynamic>{}
+        : <String, dynamic>{
+            'senderName': account?.name ??
+                localTransaction.professionName ??
+                (isUrdu ? 'مقامی لین دین' : 'Local transaction'),
+            'senderPhone': localTransaction.customerPhone ?? account?.phone ?? '',
+            'senderPhotoUrl': account?.profileImage,
+            'referenceNumber': localTransaction.referenceNumber,
+            'transactionType': localTransaction.professionSide,
+            'amount': localTransaction.amount,
+            'subtotal': localTransaction.subtotal,
+            'discountAmount': localTransaction.discountAmount,
+            'receivedAmount': localTransaction.receivedAmount,
+            'pendingAmount': localTransaction.pendingAmount,
+            'description': localTransaction.description,
+            'items': localTransaction.items
+                .map((item) => {
+                      'description': item.description,
+                      'quantity': item.quantity,
+                      'total': item.total,
+                      'unit': item.unit,
+                    })
+                .toList(),
+          };
+    final senderName = data['senderName']?.toString() ??
+        (isUrdu ? 'صارف' : 'A user');
     final senderPhone = data['senderPhone']?.toString() ?? '';
     final formattedTime = DateFormat(
       isUrdu ? 'yyyy/MM/dd  hh:mm a' : 'dd MMM yyyy, hh:mm a',
-    ).format(notification.timestamp);
+    ).format(localTransaction?.date ?? notification!.timestamp);
 
-    final activityMessage = HomeActivityMessage.fromNotification(
-      notification,
-      isUrdu: isUrdu,
-    );
+    final canAddToLedger = notification != null &&
+        HomeActivityMessage.fromNotification(notification!, isUrdu: isUrdu)
+            .canAddToLedger;
 
     final items = data['items'] is List ? data['items'] as List : const [];
     final description = data['description']?.toString().trim() ?? '';
@@ -289,7 +321,31 @@ class ActivityReceiptDialog extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (activityMessage.canAddToLedger || isAdded) ...[
+                    if (transaction != null && onEdit != null) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.themeColor,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            elevation: 0,
+                          ),
+                          onPressed: onEdit,
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          label: UrduAwareText(
+                            isUrdu ? 'ترمیم' : 'Edit',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (canAddToLedger || (notification != null && isAdded)) ...[
                       const SizedBox(width: 10),
                       Expanded(
                         child: ElevatedButton(

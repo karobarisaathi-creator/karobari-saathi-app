@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:account_app/core/services/security_service.dart';
+import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/features/settings/app_lock_screen.dart';
 
 class AppLockGate extends StatefulWidget {
@@ -121,10 +122,10 @@ class _SecurityLoadingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const ColoredBox(
-      color: Color(0xFF0B1628),
+      color: AppTheme.primaryColor,
       child: Center(
         child: CircularProgressIndicator(
-          valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF78B7FF)),
+          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
         ),
       ),
     );

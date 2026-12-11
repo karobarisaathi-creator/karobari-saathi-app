@@ -4,12 +4,15 @@ import 'package:account_app/core/models/profession_model.dart';
 import 'package:account_app/core/models/stock_item_model.dart';
 import 'package:account_app/core/models/transaction_model.dart' as model;
 import 'package:account_app/core/models/worker_payroll_model.dart';
+import 'package:account_app/core/models/notification_model.dart';
 import 'package:account_app/core/services/contract_service.dart';
 import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/services/language_service.dart';
+import 'package:account_app/core/services/notification_service.dart';
 import 'package:account_app/core/services/stock_service.dart';
 import 'package:account_app/core/services/worker_payroll_service.dart';
 import 'package:account_app/features/accounts/add_transaction_screen.dart';
+import 'package:account_app/core/widgets/party_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -88,6 +91,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('worker selector appears below the date card', (tester) async {
+    await tester.pumpWidget(_testApp(
+      const AddTransactionScreen(
+        mode: AddTransactionMode.workerWagePayment,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Select worker'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Select worker')).dy,
+      greaterThan(tester.getTopLeft(find.text('Date')).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('worker payment edit uses the payment form and values',
       (tester) async {
     final payment = WorkerWagePayment(
@@ -126,6 +145,9 @@ void main() {
     expect(find.text('350'), findsOneWidget);
     expect(find.text('Excellent work'), findsOneWidget);
     expect(find.text('Bonus'), findsNothing);
+    final workerCard = tester.widget<PartyCard>(find.byType(PartyCard));
+    expect(workerCard.party.profileImage, _testWorker.profileImage);
+    expect(find.text('To Receive'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -194,9 +216,10 @@ final _testWorker = Account(
   name: 'Test worker',
   phone: '',
   accountType: 'worker',
-  initialBalance: 0,
+  initialBalance: 500,
   balanceType: 'Receivable',
   balance: 0,
+  profileImage: 'assets/avatars/avatar.svg',
   createdAt: DateTime(2026),
   updatedAt: DateTime(2026),
 );
@@ -221,6 +244,9 @@ Widget _testApp(
       ),
       ChangeNotifierProvider<WorkerPayrollService>(
         create: (_) => payrollService ?? _FakeWorkerPayrollService(),
+      ),
+      ChangeNotifierProvider<NotificationService>(
+        create: (_) => _FakeNotificationService(),
       ),
     ],
     child: MaterialApp(home: screen),
@@ -247,6 +273,18 @@ class _FakeDatabaseService extends ChangeNotifier implements DatabaseService {
 
   @override
   List<Account> getAccounts() => [];
+
+  @override
+  Account? getAccount(String id) => id == _testWorker.id ? _testWorker : null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeNotificationService extends ChangeNotifier
+    implements NotificationService {
+  @override
+  List<AppNotification> get notifications => const [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

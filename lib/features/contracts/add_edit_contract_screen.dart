@@ -3,12 +3,14 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:uuid/uuid.dart';
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/services/database_service.dart';
 import 'package:account_app/core/services/contract_service.dart';
@@ -29,9 +31,17 @@ class _C {
   static const bg = AppTheme.backgroundColor;
 }
 
+/// ٹھیکے کی رقم طے کرنے کا طریقہ
+enum _AmountMode { lumpSum, byRate, open }
+
 class AddEditContractScreen extends StatefulWidget {
   final ContractModel? contractToEdit;
-  const AddEditContractScreen({super.key, this.contractToEdit});
+
+  /// پارٹی کے کھاتے سے کھولیں تو وہ پہلے سے منتخب ہو
+  final Account? initialParty;
+
+  const AddEditContractScreen(
+      {super.key, this.contractToEdit, this.initialParty});
 
   @override
   State<AddEditContractScreen> createState() => _AddEditContractScreenState();
@@ -44,8 +54,9 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
   late final TextEditingController _partyNameController;
   late final TextEditingController _advanceController;
   late final TextEditingController _termsController;
+  late final TextEditingController _addressController;
+  bool _includesMaterial = false;
 
-  final List<TextEditingController> _descControllers = [];
   final List<XFile> _pendingDocuments = [];
   late List<ContractDocument> _documents;
   final Map<String, String> _documentUrls = {};
@@ -56,10 +67,23 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
   DateTime? _dueDate;
 
   Account? _selectedParty;
-  String? _selectedProfessionId;
   DateTime _startDate = DateTime.now();
-  bool _isOpenAmount = false;
+  _AmountMode _mode = _AmountMode.lumpSum;
+  bool _partyLoaded = false;
   bool _isSaving = false;
+
+  bool get _isOpenAmount => _mode == _AmountMode.open;
+
+  double get _itemsTotal =>
+      _items.fold<double>(0, (s, i) => s + i.amount).roundToDouble();
+
+  double? _parseWhole(String text) =>
+      Formatters.tryParseAmount(text.trim())?.roundToDouble();
+
+  /// خلاصہ اور محفوظ کرنے کے لیے کل رقم
+  double get _total => _mode == _AmountMode.byRate
+      ? _itemsTotal
+      : (_parseWhole(_amountController.text) ?? 0);
 
   @override
   void initState() {
@@ -69,37 +93,29 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     _items = List.of(c?.items ?? const []);
     _milestones = List.of(c?.milestones ?? const []);
     _dueDate = c?.dueDate;
-    _selectedProfessionId = c?.professionId;
 
     _titleController = TextEditingController(text: c?.title ?? '');
     _amountController = TextEditingController(
-      text: c != null && c.totalAmount > 0 ? c.totalAmount.toString() : '',
+      text: c != null && c.totalAmount > 0
+          ? c.totalAmount.round().toString()
+          : '',
     );
     _partyNameController = TextEditingController(text: c?.partyName ?? '');
     _advanceController = TextEditingController(
-      text: c != null && c.advanceAmount > 0 ? c.advanceAmount.toString() : '',
+      text: c != null && c.advanceAmount > 0
+          ? c.advanceAmount.round().toString()
+          : '',
     );
     _termsController = TextEditingController(text: c?.terms ?? '');
+    _addressController = TextEditingController(text: c?.siteAddress ?? '');
+    _includesMaterial = c?.includesMaterial ?? false;
     _startDate = c?.startDate ?? DateTime.now();
-    _isOpenAmount = c?.isOpenAmount ?? false;
-
-    // اگر آئٹمز موجود ہیں تو رقم خودکار سیٹ کریں (طے شدہ حالت میں)
-    if (_items.isNotEmpty && !_isOpenAmount) {
-      final total = _items.fold<double>(0, (s, i) => s + i.amount);
-      if (total > 0) _amountController.text = total.toStringAsFixed(2);
+    if (c?.isOpenAmount ?? false) {
+      _mode = _AmountMode.open;
+    } else if (_items.isNotEmpty) {
+      _mode = _AmountMode.byRate;
     }
 
-    if (c != null && c.description.trim().isNotEmpty) {
-      for (final line in c.description.split('\n')) {
-        if (line.trim().isNotEmpty) {
-          final clean = line.trim().replaceAll(RegExp(r'^\d+[\.\-\)]\s*'), '');
-          _descControllers.add(TextEditingController(text: clean));
-        }
-      }
-    }
-    while (_descControllers.length < 3) {
-      _descControllers.add(TextEditingController());
-    }
     _loadDocumentUrls();
   }
 
@@ -138,13 +154,19 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (widget.contractToEdit != null && _selectedParty == null) {
+    // صرف ایک بار، ورنہ ہٹائی گئی پارٹی دوبارہ آ سکتی ہے
+    if (_partyLoaded) return;
+    _partyLoaded = true;
+
+    if (widget.contractToEdit != null) {
       final db = Provider.of<DatabaseService>(context, listen: false);
-      final accounts = db.getAccounts();
       final pId = widget.contractToEdit!.partyId;
-      if (pId.isNotEmpty && accounts.any((a) => a.id == pId)) {
-        _selectedParty = accounts.firstWhere((a) => a.id == pId);
+      for (final account in db.getAccounts()) {
+        if (account.id == pId) _selectedParty = account;
       }
+    } else if (widget.initialParty != null) {
+      _selectedParty = widget.initialParty;
+      _partyNameController.text = widget.initialParty!.name;
     }
   }
 
@@ -155,16 +177,8 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     _partyNameController.dispose();
     _advanceController.dispose();
     _termsController.dispose();
-    for (final c in _descControllers) c.dispose();
+    _addressController.dispose();
     super.dispose();
-  }
-
-  // ─── آئٹمز سنک ───────────────────────────────────────────
-  void _syncAmountFromItems() {
-    if (_isOpenAmount) return;
-    if (_items.isEmpty) return;
-    final total = _items.fold<double>(0, (s, i) => s + i.amount);
-    _amountController.text = total.toStringAsFixed(2);
   }
 
   // ─── آئٹم ڈائلاگ ─────────────────────────────────────────
@@ -175,10 +189,12 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     final nameCtrl = TextEditingController(text: item?.name ?? '');
     final unitCtrl = TextEditingController(text: item?.unit ?? 'عدد');
     final qtyCtrl = TextEditingController(
-        text:
-            item != null && item.quantity > 0 ? item.quantity.toString() : '');
+        text: item != null && item.quantity > 0
+            ? item.quantity.round().toString()
+            : '');
     final rateCtrl = TextEditingController(
-        text: item != null && item.rate > 0 ? item.rate.toString() : '');
+        text:
+            item != null && item.rate > 0 ? item.rate.round().toString() : '');
     final noteCtrl = TextEditingController(text: item?.note ?? '');
 
     final result = await showDialog<ContractItem>(
@@ -217,6 +233,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                     value: ContractItem.commonUnits.contains(unitCtrl.text)
                         ? unitCtrl.text
                         : null,
+                    isExpanded: true,
                     decoration: InputDecoration(
                       labelText: isUrdu ? 'یونٹ' : 'Unit',
                       labelStyle:
@@ -248,8 +265,10 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                       Expanded(
                         child: TextField(
                           controller: qtyCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly
+                          ],
                           onChanged: (_) => setDialogState(() {}),
                           decoration: InputDecoration(
                             labelText: isUrdu ? 'مقدار *' : 'Quantity *',
@@ -269,8 +288,10 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                       Expanded(
                         child: TextField(
                           controller: rateCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly
+                          ],
                           onChanged: (_) => setDialogState(() {}),
                           decoration: InputDecoration(
                             labelText: isUrdu ? 'فی ریٹ (Rs)' : 'Rate (Rs)',
@@ -400,7 +421,6 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
       } else {
         _items[index] = result;
       }
-      _syncAmountFromItems();
     });
   }
 
@@ -413,6 +433,10 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     final titleCtrl = TextEditingController(text: milestone?.title ?? '');
     final descCtrl = TextEditingController(text: milestone?.description ?? '');
     DateTime? due = milestone?.dueDate;
+    final amountCtrl = TextEditingController(
+        text: milestone != null && milestone.amount > 0
+            ? milestone.amount.round().toString()
+            : '');
 
     final result = await showDialog<ContractMilestone>(
       context: context,
@@ -432,11 +456,16 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
               color: AppTheme.darkColor,
             ),
           ),
-          content: Column(
+          content: SingleChildScrollView(
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               _dialogField(titleCtrl, isUrdu ? 'عنوان *' : 'Title *',
                   fontFamily: fontFamily),
+              const SizedBox(height: 10),
+              _dialogField(
+                  amountCtrl, isUrdu ? 'قسط کی رقم' : 'Installment Amount',
+                  fontFamily: fontFamily, isNumber: true),
               const SizedBox(height: 10),
               _dialogField(descCtrl,
                   isUrdu ? 'تفصیل (اختیاری)' : 'Description (optional)',
@@ -447,7 +476,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                   final picked = await showDatePicker(
                     context: ctx,
                     initialDate: due ?? DateTime.now(),
-                    firstDate: DateTime.now().subtract(const Duration(days: 1)),
+                    firstDate: DateTime(2000),
                     lastDate: DateTime.now().add(const Duration(days: 3650)),
                   );
                   if (picked != null) setDialogState(() => due = picked);
@@ -490,7 +519,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                 ),
               ),
             ],
-          ),
+          )),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -518,6 +547,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                     title: title,
                     description: descCtrl.text.trim(),
                     dueDate: due,
+                    amount: _parseWhole(amountCtrl.text) ?? 0,
                     isCompleted: milestone?.isCompleted ?? false,
                     completedAt: milestone?.completedAt,
                   ),
@@ -542,16 +572,89 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     });
   }
 
+  // ─── تیار قسطیں ─────────────────────────────────────────
+  Future<void> _applyReadyInstallments(int count) async {
+    final isUrdu = Provider.of<LanguageService>(context, listen: false).isUrdu;
+    final advance = _parseWhole(_advanceController.text) ?? 0;
+    final remaining = (_total - advance).round();
+
+    if (remaining < count) {
+      AppToast.warning(
+          context,
+          isUrdu
+              ? 'پہلے کل رقم درج کریں جو ایڈوانس سے زیادہ ہو'
+              : 'Enter a total greater than the advance first');
+      return;
+    }
+    if (_milestones.any((m) => m.isCompleted)) {
+      AppToast.warning(
+          context,
+          isUrdu
+              ? 'مکمل شدہ مرحلہ موجود ہے، فہرست تبدیل نہیں ہو سکتی'
+              : 'Completed milestones exist; list cannot be replaced');
+      return;
+    }
+    if (_milestones.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: UrduAwareText(
+              isUrdu ? 'موجودہ قسطیں بدلیں؟' : 'Replace installments?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: UrduAwareText(isUrdu ? 'بدلیں' : 'Replace'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    final start = isUrdu ? 'کام شروع ہونے پر' : 'On start';
+    final half = isUrdu ? 'آدھا کام مکمل ہونے پر' : 'At halfway';
+    final end = isUrdu ? 'کام مکمل ہونے پر' : 'On completion';
+    final titles = count == 2 ? [start, end] : [start, half, end];
+    final share = remaining ~/ count;
+
+    setState(() {
+      _milestones = [
+        for (var i = 0; i < count; i++)
+          ContractMilestone(
+            id: const Uuid().v4(),
+            title: titles[i],
+            description: '',
+            // تقسیم سے بچا ہوا فرق آخری قسط میں
+            amount: (i == count - 1 ? remaining - share * i : share).toDouble(),
+          ),
+      ];
+    });
+  }
+
   Future<void> _pickDueDate() async {
     final isUrdu = Provider.of<LanguageService>(context, listen: false).isUrdu;
     final picked = await showDatePicker(
       context: context,
       initialDate: _dueDate ?? DateTime.now().add(const Duration(days: 30)),
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
+      firstDate: DateTime(2000),
       lastDate: DateTime.now().add(const Duration(days: 3650)),
       helpText: isUrdu ? 'ڈیلیوری تاریخ منتخب کریں' : 'Pick delivery date',
     );
     if (picked != null && mounted) setState(() => _dueDate = picked);
+  }
+
+  Future<void> _pickStartDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _startDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 3650)),
+    );
+    if (picked != null && mounted) setState(() => _startDate = picked);
   }
 
   // ─── محفوظ کرنے کا مرکزی فنکشن ─────────────────────────
@@ -602,13 +705,13 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
       }
     }
 
-    final rawAmount = _amountController.text.trim();
-    final parsedAmount = rawAmount.isEmpty
-        ? 0.0
-        : (Formatters.tryParseAmount(rawAmount) ??
-            double.tryParse(rawAmount) ??
-            -1.0);
-    final amount = _isOpenAmount && rawAmount.isEmpty ? 0.0 : parsedAmount;
+    if (_mode == _AmountMode.byRate && _items.isEmpty) {
+      AppToast.warning(context,
+          isUrdu ? 'کم از کم ایک آئٹم شامل کریں' : 'Add at least one item');
+      return;
+    }
+
+    final amount = _total;
 
     if ((!_isOpenAmount && amount <= 0) || (_isOpenAmount && amount < 0)) {
       AppToast.warning(
@@ -619,15 +722,21 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
       return;
     }
 
+    if (_dueDate != null &&
+        DateUtils.dateOnly(_dueDate!)
+            .isBefore(DateUtils.dateOnly(_startDate))) {
+      AppToast.warning(
+          context,
+          isUrdu
+              ? 'اختتام کی تاریخ شروع سے پہلے نہیں ہو سکتی'
+              : 'End date cannot be before start date');
+      return;
+    }
+
     if (!_formKey.currentState!.validate()) return;
 
     // پیشگی رقم
-    final rawAdvance = _advanceController.text.trim();
-    final advance = rawAdvance.isEmpty
-        ? 0.0
-        : (Formatters.tryParseAmount(rawAdvance) ??
-            double.tryParse(rawAdvance) ??
-            0.0);
+    final advance = _parseWhole(_advanceController.text) ?? 0.0;
     if (!advance.isFinite ||
         advance < 0 ||
         (!_isOpenAmount && advance > amount)) {
@@ -640,16 +749,17 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
       return;
     }
 
-    // تفصیل
-    final List<String> items = [];
-    for (final c in _descControllers) {
-      final text = c.text.trim();
-      if (text.isNotEmpty) {
-        final clean = text.replaceAll(RegExp(r'^\d+[\.\-\)]\s*'), '');
-        items.add('${items.length + 1}. $clean');
-      }
+    final installments = _milestones.fold<double>(0, (s, m) => s + m.amount);
+    if (!_isOpenAmount && advance + installments > amount) {
+      AppToast.warning(
+          context,
+          isUrdu
+              ? 'ایڈوانس اور قسطیں کل رقم سے زیادہ ہیں'
+              : 'Advance and installments exceed the total');
+      return;
     }
-    final description = items.join('\n');
+
+    final description = widget.contractToEdit?.description ?? '';
 
     if (_isSaving) return;
     setState(() => _isSaving = true);
@@ -659,6 +769,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     final databaseService =
         Provider.of<DatabaseService>(context, listen: false);
     final documentService = ContractDocumentService();
+    final items = _mode == _AmountMode.lumpSum ? <ContractItem>[] : _items;
     final now = DateTime.now();
     final contractId =
         widget.contractToEdit?.id ?? now.microsecondsSinceEpoch.toString();
@@ -721,7 +832,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
           id: contractId,
           partyId: _selectedParty?.id ?? '',
           partyName: partyName,
-          professionId: _selectedProfessionId,
+          professionId: null,
           title: title,
           description: description,
           totalAmount: amount,
@@ -729,11 +840,13 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
           isIncoming: contractDirection,
           startDate: _startDate,
           documents: documents,
-          items: _items,
+          items: items,
           milestones: _milestones,
           dueDate: _dueDate,
           advanceAmount: advance,
           terms: _termsController.text.trim(),
+          siteAddress: _addressController.text.trim(),
+          includesMaterial: _includesMaterial,
           createdAt: now,
           updatedAt: now,
         );
@@ -747,8 +860,8 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
           partyName: partyName.isNotEmpty
               ? partyName
               : widget.contractToEdit!.partyName,
-          professionId: _selectedProfessionId,
-          clearProfessionId: _selectedProfessionId == null,
+          professionId: widget.contractToEdit!.professionId,
+          clearProfessionId: false,
           title: title,
           description: description,
           totalAmount: amount,
@@ -756,12 +869,14 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
           isIncoming: contractDirection,
           startDate: _startDate,
           documents: documents,
-          items: _items,
+          items: items,
           milestones: _milestones,
           dueDate: _dueDate,
           clearDueDate: _dueDate == null,
           advanceAmount: advance,
           terms: _termsController.text.trim(),
+          siteAddress: _addressController.text.trim(),
+          includesMaterial: _includesMaterial,
         );
         await contractService.updateContract(
           updated,
@@ -892,24 +1007,17 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     final lang = Provider.of<LanguageService>(context);
     final isUrdu = lang.isUrdu;
     final fontFamily = isUrdu ? 'NooriNastaleeq' : null;
+    const divider = Divider(height: 1, color: Color(0xFFE5E7EB));
 
     return Directionality(
       textDirection: lang.textDirection,
       child: Scaffold(
         backgroundColor: _C.bg,
-        appBar: AppBar(
-          leading: IconButton(
-            icon: Icon(isUrdu ? Icons.arrow_forward : Icons.arrow_back),
-            onPressed: () => Navigator.maybePop(context),
-          ),
-          title: UrduAwareText(
-            widget.contractToEdit == null
-                ? (isUrdu ? 'نیا ٹھیکہ شامل کریں' : 'Add New Contract')
-                : (isUrdu ? 'ٹھیکے میں ترمیم' : 'Edit Contract'),
-          ),
-          backgroundColor: AppTheme.backgroundColor,
-          foregroundColor: AppTheme.darkColor,
-          elevation: 0,
+        appBar: ScreenAppBar(
+          title: widget.contractToEdit == null
+              ? (isUrdu ? 'نیا ٹھیکہ' : 'New Contract')
+              : (isUrdu ? 'ٹھیکے میں ترمیم' : 'Edit Contract'),
+          isUrdu: isUrdu,
         ),
         body: SafeArea(
           child: SingleChildScrollView(
@@ -917,71 +1025,68 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
             child: Form(
               key: _formKey,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildPartySelectionArea(
-                    isUrdu,
+                  // ۱۔ بنیادی معلومات
+                  _buildSection(
+                    isUrdu ? '۱۔ بنیادی معلومات' : '1. Basic Details',
                     fontFamily,
-                    allowPartyChange: widget.contractToEdit == null ||
-                        widget.contractToEdit!.payments.isEmpty,
+                    [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: _buildPartySelectionArea(
+                          isUrdu,
+                          fontFamily,
+                          allowPartyChange: widget.contractToEdit == null ||
+                              widget.contractToEdit!.payments.isEmpty,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      _buildProfileStyleField(
+                        controller: _titleController,
+                        label: isUrdu ? 'کام کا نام *' : 'Work Title *',
+                        icon: PhosphorIcons.fileText(),
+                        fontFamily: fontFamily,
+                        validator: (v) => (v == null || v.trim().isEmpty)
+                            ? (isUrdu ? 'کام کا نام لکھیں' : 'Title required')
+                            : null,
+                      ),
+                      divider,
+                      _buildProfileStyleField(
+                        controller: _addressController,
+                        label: isUrdu
+                            ? 'جگہ کا پتہ (اختیاری)'
+                            : 'Site Address (Optional)',
+                        icon: PhosphorIcons.mapPin(),
+                        fontFamily: fontFamily,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
-                  Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                          color: const Color(0xFFD1D5DB), width: 1.2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.darkColor.withValues(alpha: 0.04),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        _buildProfileStyleField(
-                          controller: _titleController,
-                          label: isUrdu ? 'ٹھیکے کا عنوان *' : 'Title *',
-                          icon: PhosphorIcons.fileText(),
-                          fontFamily: fontFamily,
-                          validator: (v) => (v == null || v.trim().isEmpty)
-                              ? (isUrdu ? 'عنوان درج کریں' : 'Title required')
-                              : null,
-                        ),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildAmountTypeToggle(isUrdu, fontFamily),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
+
+                  // ۲۔ ٹھیکہ اور رقم
+                  _buildSection(
+                    isUrdu ? '۲۔ ٹھیکہ اور رقم' : '2. Type & Amount',
+                    fontFamily,
+                    [
+                      _buildAmountModeSelector(isUrdu, fontFamily),
+                      if (_mode != _AmountMode.lumpSum)
                         _buildItemsSection(isUrdu, fontFamily),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                      if (_mode != _AmountMode.byRate) ...[
+                        divider,
                         _buildProfileStyleField(
                           controller: _amountController,
                           label: _isOpenAmount
                               ? (isUrdu
                                   ? 'تخمینی رقم (اختیاری)'
                                   : 'Estimated Amount (Optional)')
-                              : (_items.isNotEmpty
-                                  ? (isUrdu
-                                      ? 'کل رقم (آئٹمز سے خودکار)'
-                                      : 'Total (from items)')
-                                  : (isUrdu
-                                      ? 'کل طے شدہ رقم *'
-                                      : 'Total Amount *')),
-                          icon: PhosphorIcons.currencyDollar(),
+                              : (isUrdu ? 'کل رقم *' : 'Total Amount *'),
+                          icon: PhosphorIcons.money(),
                           fontFamily: fontFamily,
                           isNumber: true,
-                          readOnly: !_isOpenAmount && _items.isNotEmpty,
                           validator: (v) {
-                            final text = v?.trim() ?? '';
-                            if (_isOpenAmount && text.isEmpty) return null;
-                            final n = Formatters.tryParseAmount(text) ??
-                                double.tryParse(text);
-                            if (n == null ||
-                                (!_isOpenAmount && n <= 0) ||
-                                (_isOpenAmount && n < 0)) {
+                            if (_isOpenAmount) return null;
+                            final n = _parseWhole(v ?? '');
+                            if (n == null || n <= 0) {
                               return isUrdu
                                   ? 'درست رقم لکھیں'
                                   : 'Invalid amount';
@@ -989,31 +1094,66 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                             return null;
                           },
                         ),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildProfessionSelector(isUrdu, fontFamily),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildDueDateRow(isUrdu, fontFamily),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildProfileStyleField(
-                          controller: _advanceController,
-                          label: isUrdu
-                              ? 'پیشگی رقم (اختیاری)'
-                              : 'Advance Amount (Optional)',
-                          icon: PhosphorIcons.wallet(),
-                          fontFamily: fontFamily,
-                          isNumber: true,
-                        ),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildNumberedDescriptionSection(isUrdu, fontFamily),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildMilestonesSection(isUrdu, fontFamily),
-                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                        _buildTermsField(isUrdu, fontFamily),
                       ],
-                    ),
+                      divider,
+                      _buildMaterialSelector(isUrdu, fontFamily),
+                    ],
                   ),
+
+                  // ۳۔ ادائیگی
+                  _buildSection(
+                    isUrdu ? '۳۔ ادائیگی' : '3. Payment',
+                    fontFamily,
+                    [
+                      _buildProfileStyleField(
+                        controller: _advanceController,
+                        label:
+                            isUrdu ? 'ایڈوانس (اختیاری)' : 'Advance (Optional)',
+                        icon: PhosphorIcons.wallet(),
+                        fontFamily: fontFamily,
+                        isNumber: true,
+                      ),
+                      divider,
+                      _buildMilestonesSection(isUrdu, fontFamily),
+                    ],
+                  ),
+
+                  // ۴۔ مدت اور تفصیل
+                  _buildSection(
+                    isUrdu ? '۴۔ مدت اور تفصیل' : '4. Schedule & Details',
+                    fontFamily,
+                    [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildDateTile(
+                              label: isUrdu ? 'شروع' : 'Start',
+                              date: _startDate,
+                              isUrdu: isUrdu,
+                              fontFamily: fontFamily,
+                              onTap: _pickStartDate,
+                            ),
+                          ),
+                          Expanded(
+                            child: _buildDateTile(
+                              label: isUrdu ? 'متوقع اختتام' : 'Expected End',
+                              date: _dueDate,
+                              isUrdu: isUrdu,
+                              fontFamily: fontFamily,
+                              onTap: _pickDueDate,
+                              onClear: () => setState(() => _dueDate = null),
+                            ),
+                          ),
+                        ],
+                      ),
+                      divider,
+                      _buildTermsField(isUrdu, fontFamily),
+                    ],
+                  ),
+
                   _buildContractDocumentsSection(isUrdu, fontFamily),
-                  const SizedBox(height: 24),
+                  _buildSummary(isUrdu, fontFamily),
+                  const SizedBox(height: 16),
                 ],
               ),
             ),
@@ -1076,69 +1216,221 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     );
   }
 
-  Widget _buildAmountTypeToggle(bool isUrdu, String? fontFamily) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-      child: Row(
+  // ── سیکشن کارڈ ─────────────────────────────────────────
+  Widget _buildSection(
+      String title, String? fontFamily, List<Widget> children) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFD1D5DB), width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: InkWell(
-              onTap: () {
-                setState(() {
-                  _isOpenAmount = false;
-                  _syncAmountFromItems();
-                });
-              },
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                decoration: BoxDecoration(
-                  color: !_isOpenAmount
-                      ? AppTheme.slateColor
-                      : const Color(0xFFF3F4F6),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: UrduAwareText(
-                  isUrdu ? 'طے شدہ رقم' : 'Fixed Amount',
-                  style: TextStyle(
-                    fontFamily: fontFamily,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: !_isOpenAmount ? Colors.white : AppTheme.darkColor,
-                  ),
-                ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: UrduAwareText(
+              title,
+              style: TextStyle(
+                fontFamily: fontFamily,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.themeColor,
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: InkWell(
-              onTap: () => setState(() => _isOpenAmount = true),
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                decoration: BoxDecoration(
-                  color: _isOpenAmount
-                      ? AppTheme.themeColor
-                      : const Color(0xFFF3F4F6),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: UrduAwareText(
-                  isUrdu ? 'بعد میں طے (ورکشاپ)' : 'Open / Estimate',
-                  style: TextStyle(
-                    fontFamily: fontFamily,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: _isOpenAmount ? Colors.white : AppTheme.darkColor,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          const SizedBox(height: 8),
+          ...children,
         ],
       ),
+    );
+  }
+
+  Widget _buildAmountModeSelector(bool isUrdu, String? fontFamily) {
+    final labels = {
+      _AmountMode.lumpSum: isUrdu ? 'مقطوع' : 'Lump Sum',
+      _AmountMode.byRate: isUrdu ? 'ریٹ کے حساب سے' : 'By Rate',
+      _AmountMode.open: isUrdu ? 'بعد میں طے' : 'Open',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Wrap(
+        spacing: 8,
+        children: [
+          for (final entry in labels.entries)
+            ChoiceChip(
+              label: UrduAwareText(
+                entry.value,
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontWeight: FontWeight.w800,
+                  color: _mode == entry.key ? Colors.white : AppTheme.darkColor,
+                ),
+              ),
+              selected: _mode == entry.key,
+              selectedColor: AppTheme.themeColor,
+              showCheckmark: false,
+              onSelected: (_) => setState(() => _mode = entry.key),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMaterialSelector(bool isUrdu, String? fontFamily) {
+    final labels = {
+      false: isUrdu ? 'صرف مزدوری' : 'Labour Only',
+      true: isUrdu ? 'سامان سمیت' : 'With Material',
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Wrap(
+        spacing: 8,
+        children: [
+          for (final entry in labels.entries)
+            ChoiceChip(
+              label: UrduAwareText(
+                entry.value,
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontWeight: FontWeight.w800,
+                  color: _includesMaterial == entry.key
+                      ? Colors.white
+                      : AppTheme.darkColor,
+                ),
+              ),
+              selected: _includesMaterial == entry.key,
+              selectedColor: AppTheme.themeColor,
+              showCheckmark: false,
+              onSelected: (_) => setState(() => _includesMaterial = entry.key),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDateTile({
+    required String label,
+    required DateTime? date,
+    required bool isUrdu,
+    required String? fontFamily,
+    required VoidCallback onTap,
+    VoidCallback? onClear,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            Icon(PhosphorIcons.calendar(),
+                size: 20, color: AppTheme.themeColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  UrduAwareText(
+                    label,
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  UrduAwareText(
+                    date == null
+                        ? (isUrdu ? 'منتخب نہیں' : 'Not set')
+                        : Formatters.formatDate(date),
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.darkColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (date != null && onClear != null)
+              InkWell(
+                onTap: onClear,
+                child: const Icon(Icons.close,
+                    size: 18, color: AppTheme.expenseColor),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── خلاصہ ──────────────────────────────────────────────
+  Widget _buildSummary(bool isUrdu, String? fontFamily) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_amountController, _advanceController]),
+      builder: (context, _) {
+        final total = _total;
+        final advance = _parseWhole(_advanceController.text) ?? 0;
+
+        Widget row(String label, String value, {bool bold = false}) {
+          final style = TextStyle(
+            fontFamily: fontFamily,
+            fontSize: bold ? 15 : 13,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+            color: AppTheme.darkColor,
+          );
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                UrduAwareText(label, style: style),
+                const Spacer(),
+                Text(value,
+                    textDirection: TextDirection.ltr,
+                    style: style.copyWith(fontFamily: null)),
+              ],
+            ),
+          );
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppTheme.themeColor, width: 1.5),
+          ),
+          child: Column(
+            children: [
+              row(
+                _isOpenAmount
+                    ? (isUrdu ? 'تخمینی رقم' : 'Estimate')
+                    : (isUrdu ? 'کل رقم' : 'Total'),
+                Formatters.formatAmountWithCurrency(total),
+              ),
+              row(isUrdu ? 'ایڈوانس' : 'Advance',
+                  Formatters.formatAmountWithCurrency(advance)),
+              if (_milestones.isNotEmpty)
+                row(
+                  isUrdu ? 'قسطوں کا کل' : 'Installments',
+                  Formatters.formatAmountWithCurrency(
+                      _milestones.fold<double>(0, (s, m) => s + m.amount)),
+                ),
+              if (!_isOpenAmount)
+                row(
+                  isUrdu ? 'باقی' : 'Remaining',
+                  Formatters.formatAmountWithCurrency(
+                      total > advance ? total - advance : 0),
+                  bold: true,
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1253,10 +1545,8 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                                 ),
                               ),
                               GestureDetector(
-                                onTap: () => setState(() {
-                                  _items.removeAt(idx);
-                                  _syncAmountFromItems();
-                                }),
+                                onTap: () =>
+                                    setState(() => _items.removeAt(idx)),
                                 child: const Icon(Icons.delete_outline_rounded,
                                     size: 16, color: AppTheme.expenseColor),
                               ),
@@ -1375,103 +1665,6 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     );
   }
 
-  Widget _buildProfessionSelector(bool isUrdu, String? fontFamily) {
-    final professions = List.of(
-        Provider.of<DatabaseService>(context, listen: false).getProfessions())
-      ..sort((first, second) =>
-          first.name.toLowerCase().compareTo(second.name.toLowerCase()));
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: DropdownButtonFormField<String>(
-        value: _selectedProfessionId ?? '',
-        decoration: InputDecoration(
-          labelText: isUrdu
-              ? 'پیشہ / پروجیکٹ (اختیاری)'
-              : 'Profession / project (optional)',
-          prefixIcon: Icon(PhosphorIcons.briefcase()),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-        items: [
-          DropdownMenuItem<String>(
-            value: '',
-            child: UrduAwareText(isUrdu ? 'کوئی نہیں' : 'None'),
-          ),
-          ...professions.map(
-            (profession) => DropdownMenuItem(
-              value: profession.id,
-              child: UrduAwareText(
-                profession.season.trim().isEmpty
-                    ? profession.name
-                    : '${profession.name} - ${profession.season}',
-                style: TextStyle(fontFamily: fontFamily),
-              ),
-            ),
-          ),
-        ],
-        onChanged: (value) => setState(
-          () => _selectedProfessionId =
-              value == null || value.isEmpty ? null : value,
-        ),
-      ),
-    );
-  }
-
-  // ── ڈیلیوری تاریخ ──────────────────────────────────────
-  Widget _buildDueDateRow(bool isUrdu, String? fontFamily) {
-    return InkWell(
-      onTap: _pickDueDate,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-        child: Row(
-          children: [
-            Icon(PhosphorIcons.calendar(),
-                color: AppTheme.themeColor, size: 20),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  UrduAwareText(
-                    isUrdu ? 'ڈیلیوری / تکمیل کی تاریخ' : 'Delivery Date',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  UrduAwareText(
-                    _dueDate == null
-                        ? (isUrdu ? 'منتخب نہیں' : 'Not set')
-                        : Formatters.formatDate(_dueDate!),
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: _dueDate == null
-                          ? AppTheme.textSecondary
-                          : AppTheme.darkColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_dueDate != null)
-              IconButton(
-                icon: const Icon(Icons.close,
-                    size: 18, color: AppTheme.expenseColor),
-                onPressed: () => setState(() => _dueDate = null),
-              )
-            else
-              const Icon(Icons.chevron_right_rounded,
-                  color: AppTheme.themeColor),
-          ],
-        ),
-      ),
-    );
-  }
-
   // ── سنگ میل سیکشن ──────────────────────────────────────
   Widget _buildMilestonesSection(bool isUrdu, String? fontFamily) {
     return Padding(
@@ -1485,7 +1678,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: UrduAwareText(
-                  isUrdu ? 'کام کے مراحل / سنگ میل' : 'Milestones',
+                  isUrdu ? 'قسطیں / کام کے مراحل' : 'Installments / Milestones',
                   style: TextStyle(
                     fontFamily: fontFamily,
                     fontSize: 13,
@@ -1592,6 +1785,18 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
                             ],
                           ),
                         ),
+                        if (m.amount > 0) ...[
+                          Text(
+                            Formatters.formatAmountWithCurrency(m.amount),
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w900,
+                              color: AppTheme.themeColor,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         GestureDetector(
                           onTap: () =>
                               setState(() => _milestones.removeAt(idx)),
@@ -1605,6 +1810,36 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
               ),
             );
           }),
+          if (!_isOpenAmount) ...[
+            UrduAwareText(
+              isUrdu ? 'تیار قسطیں' : 'Ready Installments',
+              style: TextStyle(
+                fontFamily: fontFamily,
+                fontSize: 12,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final count in const [2, 3])
+                  ActionChip(
+                    label: UrduAwareText(
+                      count == 2
+                          ? (isUrdu ? 'دو قسطیں' : '2 Installments')
+                          : (isUrdu ? 'تین قسطیں' : '3 Installments'),
+                      style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.themeColor,
+                      ),
+                    ),
+                    onPressed: () => _applyReadyInstallments(count),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
           InkWell(
             onTap: () => _showMilestoneDialog(),
             borderRadius: BorderRadius.circular(8),
@@ -1705,142 +1940,6 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     );
   }
 
-  // ── نمبر شمار والی تفصیل ──────────────────────────────
-  Widget _buildNumberedDescriptionSection(bool isUrdu, String? fontFamily) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Row(
-            children: [
-              Icon(PhosphorIcons.listNumbers(),
-                  size: 18, color: AppTheme.themeColor),
-              const SizedBox(width: 8),
-              UrduAwareText(
-                isUrdu
-                    ? 'اضافی تفصیل / اسپیسفیکیشن'
-                    : 'Additional Details / Specs',
-                style: TextStyle(
-                  fontFamily: fontFamily,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.darkColor,
-                ),
-              ),
-            ],
-          ),
-        ),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: _descControllers.length,
-          separatorBuilder: (_, __) =>
-              const Divider(height: 1, color: Color(0xFFE5E7EB)),
-          itemBuilder: (context, index) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: AppTheme.themeColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: UrduAwareText(
-                        '${index + 1}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.themeColor,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _descControllers[index],
-                      maxLines: null,
-                      minLines: 1,
-                      keyboardType: TextInputType.multiline,
-                      style: TextStyle(
-                        fontFamily: fontFamily,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.darkColor,
-                        height: 1.4,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: isUrdu
-                            ? 'تفصیل نمبر ${index + 1}'
-                            : 'Detail #${index + 1}',
-                        hintStyle: TextStyle(
-                          fontFamily: fontFamily,
-                          fontSize: 12.5,
-                          color: AppTheme.textSecondary,
-                        ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                    ),
-                  ),
-                  if (_descControllers.length > 3)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: IconButton(
-                        icon: const Icon(Icons.remove_circle_outline_rounded,
-                            size: 18, color: AppTheme.expenseColor),
-                        onPressed: () {
-                          setState(() {
-                            _descControllers[index].dispose();
-                            _descControllers.removeAt(index);
-                          });
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
-        const Divider(height: 1, color: Color(0xFFE5E7EB)),
-        InkWell(
-          onTap: () => setState(() {
-            _descControllers.add(TextEditingController());
-          }),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.add_circle_outline_rounded,
-                    size: 18, color: AppTheme.themeColor),
-                const SizedBox(width: 6),
-                UrduAwareText(
-                  isUrdu ? '+ مزید شامل کریں' : '+ Add More',
-                  style: TextStyle(
-                    fontFamily: fontFamily,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.themeColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   // ── پارٹی سلیکشن ───────────────────────────────────────
   Widget _buildPartySelectionArea(
     bool isUrdu,
@@ -1858,6 +1957,7 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
         child: Column(
           children: [
             PartyCard(
+              key: ValueKey('contract_party_${_selectedParty!.id}'),
               party: _selectedParty!,
               showActions: false,
               showCard: false,
@@ -2388,9 +2488,9 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
       readOnly: readOnly,
       keyboardType: isPhone
           ? TextInputType.phone
-          : (isNumber
-              ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.text),
+          : (isNumber ? TextInputType.number : TextInputType.text),
+      inputFormatters:
+          isNumber ? [FilteringTextInputFormatter.digitsOnly] : null,
       validator: validator,
       onChanged: isPhone
           ? (val) {
@@ -2451,9 +2551,9 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
       {String? fontFamily, bool isNumber = false}) {
     return TextField(
       controller: controller,
-      keyboardType: isNumber
-          ? const TextInputType.numberWithOptions(decimal: true)
-          : TextInputType.text,
+      keyboardType: isNumber ? TextInputType.number : TextInputType.text,
+      inputFormatters:
+          isNumber ? [FilteringTextInputFormatter.digitsOnly] : null,
       style: TextStyle(
           fontFamily: fontFamily, color: AppTheme.darkColor, fontSize: 13.5),
       decoration: InputDecoration(
@@ -2480,8 +2580,5 @@ class _AddEditContractScreenState extends State<AddEditContractScreen> {
     );
   }
 
-  String _fmtNum(double v) {
-    if (v == v.roundToDouble()) return v.toInt().toString();
-    return v.toString();
-  }
+  String _fmtNum(double v) => v.round().toString();
 }

@@ -14,6 +14,9 @@ class Transaction extends HiveObject {
       '${workerPayrollReferencePrefix}PAYMENT';
   static const String contractSupplierCreditReferencePrefix =
       'CONTRACT_SUPPLIER_CREDIT:';
+  static const String partyLedgerPending = 'pending';
+  static const String partyLedgerJama = 'jama';
+  static const String partyLedgerBanam = 'banam';
 
   @HiveField(0)
   final String id;
@@ -105,6 +108,9 @@ class Transaction extends HiveObject {
   @HiveField(29)
   final String? contractName;
 
+  @HiveField(30)
+  final String? partyLedgerSide;
+
   Transaction({
     required this.id,
     required this.accountId,
@@ -136,6 +142,7 @@ class Transaction extends HiveObject {
     this.customerPhone,
     this.contractId,
     this.contractName,
+    this.partyLedgerSide,
   }) : subtotal = subtotal ?? amount;
 
   Map<String, dynamic> toMap() {
@@ -170,6 +177,7 @@ class Transaction extends HiveObject {
       'customerPhone': customerPhone,
       'contractId': contractId,
       'contractName': contractName,
+      'partyLedgerSide': partyLedgerSide,
     };
   }
 
@@ -215,6 +223,46 @@ class Transaction extends HiveObject {
       customerPhone: map['customerPhone']?.toString(),
       contractId: map['contractId']?.toString(),
       contractName: map['contractName']?.toString(),
+      partyLedgerSide: map['partyLedgerSide']?.toString(),
+    );
+  }
+
+  Transaction copyWith({
+    String? partyLedgerSide,
+    DateTime? updatedAt,
+  }) {
+    return Transaction(
+      id: id,
+      accountId: accountId,
+      amount: amount,
+      type: type,
+      category: category,
+      description: description,
+      date: date,
+      billImage: billImage,
+      quantity: quantity,
+      rate: rate,
+      receivedAmount: receivedAmount,
+      pendingAmount: pendingAmount,
+      referenceNumber: referenceNumber,
+      paymentMethod: paymentMethod,
+      isPending: isPending,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      professionId: professionId,
+      professionName: professionName,
+      partnershipId: partnershipId,
+      voiceNote: voiceNote,
+      items: items,
+      subtotal: subtotal,
+      discountAmount: discountAmount,
+      discountPercent: discountPercent,
+      discountReason: discountReason,
+      receiptFromCounterparty: receiptFromCounterparty,
+      customerPhone: customerPhone,
+      contractId: contractId,
+      contractName: contractName,
+      partyLedgerSide: partyLedgerSide ?? this.partyLedgerSide,
     );
   }
 

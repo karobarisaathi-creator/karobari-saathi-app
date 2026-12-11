@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:account_app/core/models/account_model.dart';
 import 'package:account_app/core/models/contract_model.dart';
 import 'package:account_app/core/models/transaction_model.dart';
 import 'package:account_app/core/services/contract_service.dart';
@@ -372,6 +373,56 @@ void main() {
     );
   });
 
+  test('labor payment is linked to the selected worker ledger account',
+      () async {
+    final now = DateTime(2026, 11, 20);
+    final databaseService = _NoopDatabaseService();
+    final worker = Account(
+      id: 'worker-account',
+      name: 'Ali Worker',
+      phone: '',
+      accountType: 'worker',
+      initialBalance: 0,
+      balanceType: 'debit',
+      balance: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    databaseService.seedAccount(worker);
+    final contract = ContractModel(
+      id: 'labor-ledger-link',
+      partyId: 'customer',
+      partyName: 'Customer',
+      title: 'Kitchen',
+      totalAmount: 10000,
+      startDate: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await contractService.addContract(contract);
+
+    await contractService.addLaborPayment(
+      contractId: contract.id,
+      workerId: worker.id,
+      amount: 750,
+      note: 'Daily wages',
+      databaseService: databaseService,
+    );
+
+    final savedContract =
+        contractService.contracts.singleWhere((item) => item.id == contract.id);
+    final laborPayment = savedContract.laborPayments.single;
+    final ledgerTransaction = databaseService.getTransaction(
+      'labor_${contract.id}_${laborPayment.id}',
+    );
+    expect(laborPayment.workerId, worker.id);
+    expect(laborPayment.workerName, worker.name);
+    expect(laborPayment.amount, 750);
+    expect(ledgerTransaction?.accountId, worker.id);
+    expect(ledgerTransaction?.type, 'expense');
+    expect(ledgerTransaction?.amount, 750);
+  });
+
   test('reassigning a worker account updates linked contract labor records',
       () async {
     final now = DateTime(2026, 11, 20);
@@ -562,9 +613,17 @@ void main() {
 
 class _NoopDatabaseService implements DatabaseService {
   final List<Transaction> _transactions = [];
+  final List<Account> _accounts = [];
 
   @override
   List<Transaction> get transactions => List.unmodifiable(_transactions);
+
+  @override
+  List<Account> get accounts => List.unmodifiable(_accounts);
+
+  void seedAccount(Account account) {
+    _accounts.add(account);
+  }
 
   void seedTransaction(Transaction transaction) {
     _transactions.add(transaction);

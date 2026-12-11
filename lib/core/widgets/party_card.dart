@@ -40,6 +40,7 @@ class PartyCard extends StatefulWidget {
 
 class _PartyCardState extends State<PartyCard> {
   Map<String, String>? _remoteProfileMap;
+  int _profileLookupGeneration = 0;
 
   @override
   void initState() {
@@ -50,24 +51,27 @@ class _PartyCardState extends State<PartyCard> {
   @override
   void didUpdateWidget(PartyCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // اگر فون نمبر بدل جائے تو دوبارہ چیک کریں
-    if (oldWidget.party.phone != widget.party.phone) {
+    if (oldWidget.party.id != widget.party.id ||
+        oldWidget.party.phone != widget.party.phone) {
       _checkForUpdate();
     }
   }
 
   Future<void> _checkForUpdate() async {
-    if (widget.party.phone.length < 10) return;
+    final requestGeneration = ++_profileLookupGeneration;
+    final phone = widget.party.phone.trim();
+    _remoteProfileMap = null;
+    if (phone.length < 10) return;
 
     final dbService = Provider.of<DatabaseService>(context, listen: false);
-    final profile =
-        await dbService.findPublicProfileByPhone(widget.party.phone);
+    final profile = await dbService.findPublicProfileByPhone(phone);
 
-    if (mounted && profile != null) {
-      setState(() {
-        _remoteProfileMap = profile;
-      });
+    if (!mounted ||
+        requestGeneration != _profileLookupGeneration ||
+        phone != widget.party.phone.trim()) {
+      return;
     }
+    setState(() => _remoteProfileMap = profile);
   }
 
   Future<void> _makePhoneCall(String phoneNumber) async {
@@ -353,7 +357,7 @@ class _PartyCardState extends State<PartyCard> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(PhosphorIcons.phone(),
-                                  size: 18, color: AppTheme.greenColor),
+                                  size: 18, color: AppTheme.incomeColor),
                               const SizedBox(width: 4),
                               UrduAwareText(
                                 isUrdu ? 'کال' : 'Call',

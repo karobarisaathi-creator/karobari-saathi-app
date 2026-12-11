@@ -22,19 +22,30 @@ import 'package:account_app/core/widgets/image_selector_field.dart';
 import 'package:account_app/core/widgets/app_button.dart';
 import 'package:account_app/core/widgets/app_toast.dart';
 import 'package:account_app/core/utils/formatters.dart';
+import 'package:account_app/features/quick_bill/widgets/customer_picker_sheet.dart';
+import 'package:account_app/core/widgets/party_card.dart';
 
 const String _contractExpenseCategoryParentId = 'contract_expenses';
+const String _defaultPartyAccountId = 'default_account';
 
 class AddProjectTransactionScreen extends StatefulWidget {
   final Profession? profession;
   final ContractModel? contract;
   final model.Transaction? transactionToEdit;
+  final String? initialCategory;
+  final String? initialType;
+  final bool itemsOnlyInline;
+  final VoidCallback? onInlineSaved;
 
   const AddProjectTransactionScreen({
     super.key,
     this.profession,
     this.contract,
     this.transactionToEdit,
+    this.initialCategory,
+    this.initialType,
+    this.itemsOnlyInline = false,
+    this.onInlineSaved,
   }) : assert(profession != null || contract != null);
 
   @override
@@ -78,9 +89,8 @@ class _AddProjectTransactionScreenState
   bool _isLoading = false;
   String? _activeActionType;
   List<File> _billImages = [];
+  String _selectedPartyAccountId = _defaultPartyAccountId;
 
-  // ✨ نیا: نقد / ادھار
-  bool _isCredit = false;
   Account? _selectedSupplier;
   bool _didResolveSupplier = false;
 
@@ -111,11 +121,9 @@ class _AddProjectTransactionScreenState
 
     if (widget.transactionToEdit != null) {
       final t = widget.transactionToEdit!;
+      _selectedPartyAccountId = t.accountId;
       _amountController.text = t.amount.toStringAsFixed(0);
       _selectedDate = t.date;
-
-      // ✨ نقد/ادھار موجودہ ٹرانزیکشن سے
-      _isCredit = t.pendingAmount > 0.01;
 
       // نوٹ: زمرہ سے قسم (آمدنی/خرچ) کا تعین کریں
       if (t.category.startsWith('INC:')) {
@@ -162,6 +170,8 @@ class _AddProjectTransactionScreenState
         _setupEntryListeners(entry);
       }
     } else {
+      _selectedCategory = widget.initialCategory;
+      _selectedType = widget.initialType;
       _addNewItem();
     }
 
@@ -320,6 +330,10 @@ class _AddProjectTransactionScreenState
     final fontFamily = isUrdu ? 'NooriNastaleeq' : '';
     final fontWeight = isUrdu ? FontWeight.bold : FontWeight.normal;
 
+    if (widget.itemsOnlyInline) {
+      return _buildItemsOnlyInline(isUrdu, fontFamily, fontWeight);
+    }
+
     return Scaffold(
       backgroundColor: AppTheme.backgroundColor,
       appBar: ScreenAppBar(
@@ -390,15 +404,6 @@ class _AddProjectTransactionScreenState
                     isUrdu,
                     topPadding: 0),
                 const SizedBox(height: 6),
-
-                // ✨ نقد/ادھار ٹوگل
-                _buildCashCreditToggle(isUrdu, fontFamily),
-                if (widget.contract != null && _isCredit) ...[
-                  const SizedBox(height: 8),
-                  _buildSupplierSelector(isUrdu, fontFamily),
-                ],
-                const SizedBox(height: 8),
-
                 Row(
                   children: [
                     Expanded(
@@ -418,44 +423,16 @@ class _AddProjectTransactionScreenState
                   ],
                 ),
                 const SizedBox(height: 6),
+                if (widget.contract == null) ...[
+                  _buildPartySelectionArea(isUrdu, fontFamily),
+                  const SizedBox(height: 8),
+                ],
                 _buildCategorySelector(isUrdu, fontFamily, fontWeight),
               ],
             ),
             const SizedBox(height: 4),
 
-            // 2. Items & Total
-            _buildSectionCard(
-              children: [
-                _buildSectionHeader(
-                    isUrdu ? 'ایٹمز اور کل رقم' : 'Items & Total Amount',
-                    fontFamily,
-                    isUrdu,
-                    topPadding: 0),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _itemEntries.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 8),
-                  itemBuilder: (context, index) =>
-                      _buildItemRow(index, isUrdu, fontFamily, fontWeight),
-                ),
-                const SizedBox(height: 8),
-                _buildTextField(
-                  controller: _amountController,
-                  label: isUrdu ? 'کل رقم' : 'Grand Total',
-                  isNumber: true,
-                  isCurrency: true,
-                  icon: PhosphorIcons.wallet(),
-                  fontFamily: fontFamily,
-                  fontWeight: FontWeight.bold,
-                  readOnly: _itemEntries.any((item) =>
-                      item.quantityController.text.trim().isNotEmpty ||
-                      item.subQuantityController.text.trim().isNotEmpty ||
-                      item.rateController.text.trim().isNotEmpty),
-                ),
-              ],
-            ),
+            _buildItemsTotalCard(isUrdu, fontFamily, fontWeight),
             const SizedBox(height: 4),
 
             // 3. Attachments
@@ -471,7 +448,7 @@ class _AddProjectTransactionScreenState
                   maxTotal: 5, // ✨ 1 → 5
                   isVertical: true,
                   isFullWidth: true,
-                  aspectRatio: 3,
+                  aspectRatio: 1.8,
                 ),
               ],
             ),
@@ -481,81 +458,43 @@ class _AddProjectTransactionScreenState
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // ✨ نقد / ادھار ٹوگل
-  // ═══════════════════════════════════════════════════════════
-  Widget _buildCashCreditToggle(bool isUrdu, String fontFamily) {
-    return Row(
+  Widget _buildItemsOnlyInline(
+    bool isUrdu,
+    String fontFamily,
+    FontWeight fontWeight,
+  ) {
+    final type = widget.initialType ?? 'expense';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: InkWell(
-            onTap: () => setState(() => _isCredit = false),
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(
-                color:
-                    !_isCredit ? AppTheme.incomeColor : const Color(0xFFF3F4F6),
-                borderRadius: BorderRadius.circular(10),
+        _buildItemsTotalCard(isUrdu, fontFamily, fontWeight),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          child: Row(
+            children: [
+              TextButton(
+                onPressed: _isLoading ? null : widget.onInlineSaved,
+                child: UrduAwareText(isUrdu ? 'منسوخ' : 'Cancel'),
               ),
-              alignment: Alignment.center,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    PhosphorIcons.wallet(),
-                    size: 15,
-                    color: !_isCredit ? Colors.white : AppTheme.darkColor,
-                  ),
-                  const SizedBox(width: 6),
-                  UrduAwareText(
-                    isUrdu ? 'نقد' : 'Cash',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: !_isCredit ? Colors.white : AppTheme.darkColor,
-                    ),
-                  ),
-                ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: AppButton(
+                  text: type == 'income'
+                      ? (isUrdu ? 'آمدن محفوظ کریں' : 'Save income')
+                      : (isUrdu ? 'خرچ محفوظ کریں' : 'Save expense'),
+                  isLoading: _isLoading,
+                  loadingText: isUrdu ? 'محفوظ ہو رہا ہے...' : 'Saving...',
+                  icon: type == 'income'
+                      ? PhosphorIcons.arrowDownLeft(PhosphorIconsStyle.bold)
+                      : PhosphorIcons.arrowUpRight(PhosphorIconsStyle.bold),
+                  color: type == 'income'
+                      ? AppTheme.incomeColor
+                      : AppTheme.expenseColor,
+                  size: AppButtonSize.large,
+                  onPressed: _isLoading ? null : () => _saveTransaction(type),
+                ),
               ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: InkWell(
-            onTap: () => setState(() => _isCredit = true),
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(
-                color:
-                    _isCredit ? AppTheme.themeColor : const Color(0xFFF3F4F6),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    PhosphorIcons.receipt(),
-                    size: 15,
-                    color: _isCredit ? Colors.white : AppTheme.darkColor,
-                  ),
-                  const SizedBox(width: 6),
-                  UrduAwareText(
-                    isUrdu ? 'ادھار' : 'Credit',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: _isCredit ? Colors.white : AppTheme.darkColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            ],
           ),
         ),
       ],
@@ -606,9 +545,161 @@ class _AddProjectTransactionScreenState
     );
   }
 
+  Widget _buildPartySelectionArea(bool isUrdu, String? fontFamily) {
+    final database = Provider.of<DatabaseService>(context, listen: false);
+    final selectedParty = _selectedPartyAccountId == _defaultPartyAccountId
+        ? null
+        : database.getAccount(_selectedPartyAccountId);
+
+    if (selectedParty != null) {
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+              color: AppTheme.themeColor.withValues(alpha: 0.4), width: 1.2),
+        ),
+        child: Column(
+          children: [
+            PartyCard(
+              key: ValueKey('project_party_${selectedParty.id}'),
+              party: selectedParty,
+              showActions: false,
+              showCard: false,
+              onView: () {},
+              onMessage: () {},
+            ),
+            const Divider(height: 1, color: Color(0xFFE5E7EB)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: () async {
+                      final result = await showCustomerPickerSheet(context);
+                      if (!mounted || result?.account == null) return;
+                      setState(() => _selectedPartyAccountId = result!.account!.id);
+                    },
+                    icon: const Icon(Icons.swap_horiz_rounded,
+                        size: 16, color: AppTheme.themeColor),
+                    label: UrduAwareText(
+                      isUrdu ? 'پارٹی تبدیل کریں' : 'Change Party',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.themeColor,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded,
+                        size: 18, color: AppTheme.expenseColor),
+                    onPressed: () {
+                      setState(() {
+                        _selectedPartyAccountId = _defaultPartyAccountId;
+                      });
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return InkWell(
+      onTap: () async {
+        final result = await showCustomerPickerSheet(context);
+        if (!mounted || result?.account == null) return;
+        setState(() => _selectedPartyAccountId = result!.account!.id);
+      },
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+              color: AppTheme.themeColor.withValues(alpha: 0.35), width: 1.2),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.themeColor.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(PhosphorIcons.userPlus(),
+                  color: AppTheme.themeColor, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  UrduAwareText(
+                    isUrdu
+                        ? 'پارٹی / کلائنٹ منتخب کریں (اختیاری)'
+                        : 'Select Party / Client (Optional)',
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.darkColor,
+                    ),
+                  ),
+                  UrduAwareText(
+                    isUrdu ? 'کھاتے سے منتخب کریں' : 'Choose from accounts',
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: AppTheme.themeColor),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ═══════════════════════════════════════════════════════════
-  // Category selector (unchanged)
+  // Category Selector (Income & Expense Separated with Season Colors)
   // ═══════════════════════════════════════════════════════════
+  Color _getIncomeCategoryColor(int index) {
+    final incomeShades = const [
+      Color(0xFF059669), // Emerald 600
+      Color(0xFF10B981), // Emerald 500
+      Color(0xFF047857), // Emerald 700
+      Color(0xFF16A34A), // Green 600
+      Color(0xFF0D9488), // Teal 600
+      Color(0xFF15803D), // Green 700
+      Color(0xFF065F46), // Emerald 800
+      Color(0xFF14B8A6), // Teal 500
+    ];
+    return incomeShades[index % incomeShades.length];
+  }
+
+  Color _getExpenseCategoryColor(int index) {
+    final expenseShades = const [
+      Color(0xFFDC2626), // Red 600
+      Color(0xFFEF4444), // Red 500
+      Color(0xFFB91C1C), // Red 700
+      Color(0xFFE11D48), // Rose 600
+      Color(0xFFEA580C), // Orange-Red 600
+      Color(0xFFBE123C), // Rose 700
+      Color(0xFF991B1B), // Red 800
+      Color(0xFFF43F5E), // Rose 500
+    ];
+    return expenseShades[index % expenseShades.length];
+  }
+
   Widget _buildCategorySelector(
       bool isUrdu, String fontFamily, FontWeight fontWeight) {
     if (widget.contract != null) {
@@ -646,43 +737,56 @@ class _AddProjectTransactionScreenState
               ),
             )
           else
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: categories.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final category = categories[index];
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: categories.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final category = entry.value;
                   final selected = _selectedCategory == category.name;
-                  return InkWell(
-                    onTap: () =>
-                        setState(() => _selectedCategory = category.name),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: selected ? AppTheme.themeColor : Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: selected
-                              ? AppTheme.themeColor
-                              : Colors.grey.shade300,
+                  final color = _getExpenseCategoryColor(idx);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      onTap: () =>
+                          setState(() => _selectedCategory = category.name),
+                      borderRadius: BorderRadius.circular(16),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: selected ? color : color.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: color,
+                            width: selected ? 1.8 : 1.0,
+                          ),
                         ),
-                      ),
-                      alignment: Alignment.center,
-                      child: UrduAwareText(
-                        category.name,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: selected ? Colors.white : AppTheme.darkColor,
-                          fontFamily: fontFamily,
-                          fontWeight:
-                              selected ? FontWeight.bold : FontWeight.normal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (selected) ...[
+                              const Icon(Icons.check_circle,
+                                  size: 13, color: Colors.white),
+                              const SizedBox(width: 4),
+                            ],
+                            UrduAwareText(
+                              category.name,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: selected ? Colors.white : color,
+                                fontFamily: fontFamily,
+                                fontWeight:
+                                    selected ? FontWeight.bold : FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   );
-                },
+                }).toList(),
               ),
             ),
         ],
@@ -690,87 +794,234 @@ class _AddProjectTransactionScreenState
     }
 
     final db = Provider.of<DatabaseService>(context, listen: false);
-    final profession = widget.profession!;
-    final masterId = profession.parentId ?? profession.id;
-    final masterProf = db.getProfession(masterId);
-    final rawCategories = masterProf?.categories ?? profession.categories;
+    final profession = widget.profession;
+    final masterId = profession?.parentId ?? profession?.id;
+    final masterProf = masterId != null ? db.getProfession(masterId) : null;
+    final rawCategories =
+        masterProf?.categories ?? profession?.categories ?? [];
 
-    List<String> filteredRaw = rawCategories.where((c) {
-      if (_selectedType == 'income') {
-        return c.startsWith('INC:');
-      } else if (_selectedType == 'expense') {
-        return c.startsWith('EXP:');
-      }
-      return true;
-    }).toList();
-
-    if (filteredRaw.isEmpty) {
-      filteredRaw = rawCategories;
-    }
-
-    List<String> cats = filteredRaw
-        .map((c) {
-          if (c.contains(':')) return c.split(':')[1];
-          return c;
-        })
-        .toSet()
-        .toList();
-
-    if (cats.isEmpty) {
-      cats = ProfessionsConfig.defaultCategories(
-        ProfessionsConfig.categoryTypeFor(masterProf ?? profession),
+    List<String> rawCats = rawCategories;
+    if (rawCats.isEmpty) {
+      final activeProf = masterProf ?? profession;
+      rawCats = ProfessionsConfig.defaultCategories(
+        activeProf != null
+            ? ProfessionsConfig.categoryTypeFor(activeProf)
+            : ProfessionCategory.general,
         isUrdu: isUrdu,
       );
+    }
+
+    final List<String> incomeCategories = [];
+    final List<String> expenseCategories = [];
+
+    for (final raw in rawCats) {
+      bool isInc = raw.startsWith('INC:');
+      bool isExp = raw.startsWith('EXP:');
+      var clean = raw;
+      if (isInc) clean = clean.substring(4);
+      if (isExp) clean = clean.substring(4);
+      clean = clean.trim();
+      if (clean.isEmpty) continue;
+
+      if (isInc) {
+        if (!incomeCategories.contains(clean)) incomeCategories.add(clean);
+      } else if (isExp) {
+        if (!expenseCategories.contains(clean)) expenseCategories.add(clean);
+      } else {
+        final lower = clean.toLowerCase();
+        if (lower.contains('آمدنی') ||
+            lower.contains('فروخت') ||
+            lower.contains('income') ||
+            lower.contains('sales') ||
+            lower.contains('revenue')) {
+          if (!incomeCategories.contains(clean)) incomeCategories.add(clean);
+        } else {
+          if (!expenseCategories.contains(clean)) expenseCategories.add(clean);
+        }
+      }
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        UrduAwareText(isUrdu ? 'زمرہ منتخب کریں' : 'Select Category',
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: fontWeight,
-                fontFamily: fontFamily,
-                color: Colors.grey.shade600)),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: cats.length,
-            separatorBuilder: (context, index) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final cat = cats[index];
-              final isSelected = _selectedCategory == cat;
-              return InkWell(
-                onTap: () => setState(() => _selectedCategory = cat),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: isSelected ? AppTheme.themeColor : Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                        color: isSelected
-                            ? AppTheme.themeColor
-                            : Colors.grey.shade300),
-                  ),
-                  alignment: Alignment.center,
-                  child: UrduAwareText(cat,
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: isSelected ? Colors.white : AppTheme.darkColor,
-                          fontFamily: fontFamily,
-                          fontWeight: isSelected
-                              ? FontWeight.bold
-                              : FontWeight.normal)),
-                ),
-              );
-            },
+        UrduAwareText(
+          isUrdu ? 'زمرہ منتخب کریں' : 'Select Category',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: fontWeight,
+            fontFamily: fontFamily,
+            color: Colors.grey.shade600,
           ),
         ),
+        const SizedBox(height: 8),
+
+        // 1. آمدنی کے زمرے (Income Categories)
+        if (incomeCategories.isNotEmpty) ...[
+          Row(
+            children: [
+              Icon(PhosphorIcons.arrowDownLeft(),
+                  size: 13, color: AppTheme.incomeColor),
+              const SizedBox(width: 4),
+              UrduAwareText(
+                isUrdu ? 'آمدنی کے زمرے' : 'Income Categories',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.incomeColor,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: incomeCategories.asMap().entries.map((mapEntry) {
+                final idx = mapEntry.key;
+                final cat = mapEntry.value;
+                final isSelected =
+                    _selectedCategory == cat && _selectedType == 'income';
+                final color = _getIncomeCategoryColor(idx);
+
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    onTap: () {
+                      setState(() {
+                        _selectedCategory = cat;
+                        _selectedType = 'income';
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(16),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected ? color : color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: color,
+                          width: isSelected ? 1.8 : 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isSelected) ...[
+                            const Icon(Icons.check_circle,
+                                size: 13, color: Colors.white),
+                            const SizedBox(width: 4),
+                          ],
+                          UrduAwareText(
+                            cat,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isSelected ? Colors.white : color,
+                              fontFamily: fontFamily,
+                              fontWeight:
+                                  isSelected ? FontWeight.bold : FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+
+        if (incomeCategories.isNotEmpty && expenseCategories.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+          ),
+
+        // 2. اخراجات کے زمرے (Expense Categories)
+        if (expenseCategories.isNotEmpty) ...[
+          Row(
+            children: [
+              Icon(PhosphorIcons.arrowUpRight(),
+                  size: 13, color: AppTheme.expenseColor),
+              const SizedBox(width: 4),
+              UrduAwareText(
+                isUrdu ? 'اخراجات کے زمرے' : 'Expense Categories',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.expenseColor,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: expenseCategories.asMap().entries.map((mapEntry) {
+                final idx = mapEntry.key;
+                final cat = mapEntry.value;
+                final isSelected =
+                    _selectedCategory == cat && _selectedType != 'income';
+                final color = _getExpenseCategoryColor(idx);
+
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    onTap: () {
+                      setState(() {
+                        _selectedCategory = cat;
+                        _selectedType = 'expense';
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(16),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected ? color : color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: color,
+                          width: isSelected ? 1.8 : 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isSelected) ...[
+                            const Icon(Icons.check_circle,
+                                size: 13, color: Colors.white),
+                            const SizedBox(width: 4),
+                          ],
+                          UrduAwareText(
+                            cat,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isSelected ? Colors.white : color,
+                              fontFamily: fontFamily,
+                              fontWeight:
+                                  isSelected ? FontWeight.bold : FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
       ],
     );
   }
+
 
   // ═══════════════════════════════════════════════════════════
   // ✨ Item Row with Unit Dropdown
@@ -779,10 +1030,9 @@ class _AddProjectTransactionScreenState
       int index, bool isUrdu, String fontFamily, FontWeight fontWeight) {
     final entry = _itemEntries[index];
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF5F7F9),
-        borderRadius: BorderRadius.circular(12),
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 0),
+      decoration: const BoxDecoration(
+        color: Colors.transparent,
       ),
       child: Column(
         children: [
@@ -790,7 +1040,7 @@ class _AddProjectTransactionScreenState
           Row(
             children: [
               Expanded(
-                flex: 5,
+                flex: 4,
                 child: RawAutocomplete<String>(
                   focusNode: entry.descriptionFocusNode,
                   textEditingController: entry.descriptionController,
@@ -840,19 +1090,18 @@ class _AddProjectTransactionScreenState
                         fontWeight: fontWeight,
                         fontSize: 15),
                     decoration: _inputDecoration(
-                        isUrdu ? 'تفصیل' : 'Description',
-                        PhosphorIcons.note(),
-                        fontFamily),
+                        isUrdu ? 'تفصیل' : 'Description', null, fontFamily),
                   ),
                 ),
               ),
               const SizedBox(width: 6),
 
-              // ✨ یونٹ ڈراپ ڈاؤن
+              // ✨ یونٹ ڈراپ ڈاؤن (کشادہ اور آٹو سکیلنگ کے ساتھ)
               Expanded(
-                flex: 2,
+                flex: 3,
                 child: DropdownButtonFormField<String>(
                   value: entry.unit ?? 'عدد',
+                  icon: const SizedBox.shrink(),
                   isExpanded: true,
                   isDense: true,
                   style: TextStyle(
@@ -864,7 +1113,7 @@ class _AddProjectTransactionScreenState
                   decoration: InputDecoration(
                     isDense: true,
                     contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
                     fillColor: Colors.white,
                     filled: true,
                     border: OutlineInputBorder(
@@ -881,17 +1130,35 @@ class _AddProjectTransactionScreenState
                           color: AppTheme.themeColor, width: 1.5),
                     ),
                   ),
+                  selectedItemBuilder: (context) {
+                    return _commonUnits.map((u) {
+                      return Align(
+                        alignment: Alignment.center,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: UrduAwareText(
+                            u,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontFamily: fontFamily,
+                              color: AppTheme.darkColor,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList();
+                  },
                   items: _commonUnits
                       .map((u) => DropdownMenuItem(
                             value: u,
-                            child: Text(
+                            child: UrduAwareText(
                               u,
                               style: TextStyle(
                                 fontSize: 12,
                                 fontFamily: fontFamily,
                                 color: AppTheme.darkColor,
                               ),
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ))
                       .toList(),
@@ -966,7 +1233,7 @@ class _AddProjectTransactionScreenState
   }
 
   InputDecoration _inputDecoration(
-      String label, IconData icon, String fontFamily) {
+      String label, IconData? icon, String fontFamily) {
     return InputDecoration(
       labelText: label,
       labelStyle: TextStyle(
@@ -984,7 +1251,9 @@ class _AddProjectTransactionScreenState
       focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: AppTheme.themeColor, width: 1.5)),
-      prefixIcon: Icon(icon, color: AppTheme.themeColor, size: 20),
+      prefixIcon: icon != null
+          ? Icon(icon, color: AppTheme.themeColor, size: 20)
+          : null,
     );
   }
 
@@ -1104,12 +1373,10 @@ class _AddProjectTransactionScreenState
       {required List<Widget> children, EdgeInsets? padding}) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
-      padding:
-          padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: padding ?? const EdgeInsets.all(8),
       decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppTheme.themeColor.withValues(alpha: 0.2)),
           boxShadow: [
             BoxShadow(
                 color: Colors.black.withValues(alpha: 0.05),
@@ -1118,6 +1385,44 @@ class _AddProjectTransactionScreenState
           ]),
       child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    );
+  }
+
+  Widget _buildItemsTotalCard(
+    bool isUrdu,
+    String fontFamily,
+    FontWeight fontWeight,
+  ) {
+    return _buildSectionCard(
+      children: [
+        _buildSectionHeader(
+          isUrdu ? 'ایٹمز اور کل رقم' : 'Items & Total Amount',
+          fontFamily,
+          isUrdu,
+          topPadding: 0,
+        ),
+        ListView.separated(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _itemEntries.length,
+          separatorBuilder: (context, index) => const SizedBox(height: 8),
+          itemBuilder: (context, index) =>
+              _buildItemRow(index, isUrdu, fontFamily, fontWeight),
+        ),
+        const SizedBox(height: 8),
+        _buildTextField(
+          controller: _amountController,
+          label: isUrdu ? 'کل رقم' : 'Grand Total',
+          isNumber: true,
+          isCurrency: true,
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.bold,
+          readOnly: _itemEntries.any((item) =>
+              item.quantityController.text.trim().isNotEmpty ||
+              item.subQuantityController.text.trim().isNotEmpty ||
+              item.rateController.text.trim().isNotEmpty),
+        ),
+      ],
     );
   }
 
@@ -1160,15 +1465,6 @@ class _AddProjectTransactionScreenState
       );
       return;
     }
-    if (widget.contract != null && _isCredit && _selectedSupplier == null) {
-      AppToast.error(
-        context,
-        isUrdu
-            ? 'ادھار خرچ کے لیے سپلائر منتخب کریں'
-            : 'Select a supplier for a credit expense',
-      );
-      return;
-    }
 
     setState(() {
       _isLoading = true;
@@ -1198,13 +1494,23 @@ class _AddProjectTransactionScreenState
         }
       }
 
+      final accountId = widget.contract != null
+          ? widget.transactionToEdit?.accountId ?? _defaultPartyAccountId
+          : _selectedPartyAccountId;
+      final previousTransaction = widget.transactionToEdit;
+      final partyLedgerSide =
+          widget.contract == null && accountId != _defaultPartyAccountId
+              ? previousTransaction?.accountId == accountId
+                  ? previousTransaction?.partyLedgerSide
+                  : model.Transaction.partyLedgerPending
+              : null;
+
       final transaction = model.Transaction(
         id: widget.transactionToEdit?.id ??
             DateTime.now().millisecondsSinceEpoch.toString(),
-        accountId: 'default_account',
+        accountId: accountId,
         amount: grandTotal,
-        // ✨ نقد = 0، ادھار = پوری رقم
-        pendingAmount: _isCredit ? grandTotal : 0,
+        pendingAmount: 0,
         type: type,
         category: widget.contract != null
             ? 'EXP:${_selectedCategory ?? 'دیگر'}'
@@ -1223,6 +1529,7 @@ class _AddProjectTransactionScreenState
         contractId: widget.contract?.id,
         contractName: widget.contract?.title,
         voiceNote: widget.transactionToEdit?.voiceNote,
+        partyLedgerSide: partyLedgerSide,
       );
 
       if (widget.transactionToEdit != null) {
@@ -1239,7 +1546,11 @@ class _AddProjectTransactionScreenState
         );
       }
       if (mounted) {
-        Navigator.pop(context);
+        if (widget.itemsOnlyInline) {
+          widget.onInlineSaved?.call();
+        } else {
+          Navigator.pop(context);
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -1261,7 +1572,7 @@ class _AddProjectTransactionScreenState
   ) async {
     final supplierTransactionId = '${expense.id}_supplier_credit';
     final existing = database.getTransaction(supplierTransactionId);
-    if (!_isCredit || _selectedSupplier == null) {
+    if (_selectedSupplier == null) {
       if (existing != null) {
         await database.deleteTransaction(supplierTransactionId);
       }

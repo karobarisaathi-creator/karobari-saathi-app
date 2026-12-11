@@ -58,7 +58,7 @@ IconData _statusIcon(WorkerAttendanceStatus status) {
 Color _statusColor(WorkerAttendanceStatus status) {
   switch (status) {
     case WorkerAttendanceStatus.present:
-      return AppTheme.greenColor;
+      return AppTheme.incomeColor;
     case WorkerAttendanceStatus.halfDay:
       return AppTheme.verifiedGold;
     case WorkerAttendanceStatus.paidLeave:
@@ -225,44 +225,101 @@ class _BulkAttendanceScreenState extends State<BulkAttendanceScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              Container(
-                margin: const EdgeInsets.all(8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.lightColor,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFD1D5DB)),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => _changeDate(-1),
-                      icon: Icon(PhosphorIcons.caretLeft()),
-                    ),
-                    Expanded(
-                      child: InkWell(
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Container(
+                  margin: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _changeDate(-1),
+                        icon: Icon(
+                          PhosphorIcons.caretLeft(PhosphorIconsStyle.bold),
+                          size: 16,
+                          color: AppTheme.darkColor,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.all(6),
+                          minimumSize: const Size(32, 32),
+                        ),
+                      ),
+                      InkWell(
                         onTap: _pickDate,
-                        child: Center(
-                          child: UrduAwareText(
-                            Formatters.formatDate(_selectedDate),
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.darkColor,
-                              fontFamily: fontFamily,
-                            ),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                PhosphorIcons.calendarBlank(
+                                    PhosphorIconsStyle.bold),
+                                size: 18,
+                                color: AppTheme.themeColor,
+                              ),
+                              const SizedBox(width: 8),
+                              UrduAwareText(
+                                Formatters.formatDate(_selectedDate),
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  fontFamily: fontFamily,
+                                  color: AppTheme.darkColor,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                PhosphorIcons.caretDown(
+                                    PhosphorIconsStyle.bold),
+                                size: 14,
+                                color: Colors.grey.shade600,
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      onPressed: _selectedDate.isBefore(DateTime.now()) &&
-                              !_sameDay(_selectedDate, DateTime.now())
-                          ? () => _changeDate(1)
-                          : null,
-                      icon: Icon(PhosphorIcons.caretRight()),
-                    ),
-                  ],
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _selectedDate.isBefore(DateTime.now()) &&
+                                !_sameDay(_selectedDate, DateTime.now())
+                            ? () => _changeDate(1)
+                            : null,
+                        icon: Icon(
+                          PhosphorIcons.caretRight(PhosphorIconsStyle.bold),
+                          size: 16,
+                          color: _selectedDate.isBefore(DateTime.now()) &&
+                                  !_sameDay(_selectedDate, DateTime.now())
+                              ? AppTheme.darkColor
+                              : Colors.grey.shade400,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor:
+                              _selectedDate.isBefore(DateTime.now()) &&
+                                      !_sameDay(_selectedDate, DateTime.now())
+                                  ? Colors.white
+                                  : Colors.grey.shade200,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.all(6),
+                          minimumSize: const Size(32, 32),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Expanded(

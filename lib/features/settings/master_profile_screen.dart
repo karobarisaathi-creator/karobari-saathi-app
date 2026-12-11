@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:account_app/core/widgets/screen_app_bar.dart';
+import 'package:account_app/core/widgets/urdu_aware_text.dart';
 import 'package:account_app/core/theme/app_theme.dart';
 import 'package:account_app/core/services/language_service.dart';
 import 'package:account_app/core/widgets/image_selector_field.dart';
@@ -157,11 +158,11 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                             },
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 12),
 
-                        // Fields Container
+                        // Single Main Card Container holding all inputs
                         Container(
-                          clipBehavior: Clip.antiAlias,
+                          padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(16),
@@ -177,7 +178,18 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                             ],
                           ),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              UrduAwareText(
+                                isUrdu ? 'شخصی معلومات' : 'Personal Information',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: fontFamily,
+                                  color: AppTheme.themeColor,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
                               _buildField(
                                 controller: controller.nameController,
                                 label: isUrdu ? 'مکمل نام *' : 'Full Name *',
@@ -190,21 +202,21 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                                             : 'Enter your name')
                                         : null,
                               ),
-                              const Divider(height: 1),
+                              const SizedBox(height: 12),
                               _buildField(
                                 controller: controller.professionController,
                                 label: isUrdu ? 'شعبہ / پیشہ' : 'Profession',
                                 icon: PhosphorIcons.briefcase(),
                                 fontFamily: fontFamily,
                               ),
-                              const Divider(height: 1),
+                              const SizedBox(height: 12),
                               _buildField(
                                 controller: controller.phoneController,
                                 label: isUrdu ? 'فون نمبر' : 'Phone Number',
                                 icon: PhosphorIcons.phone(),
                                 readOnly: true,
                               ),
-                              const Divider(height: 1),
+                              const SizedBox(height: 12),
                               _buildField(
                                 controller: controller.emailController,
                                 label: isUrdu
@@ -222,7 +234,19 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                                   );
                                 },
                               ),
-                              const Divider(height: 1),
+                              const SizedBox(height: 20),
+                              UrduAwareText(
+                                isUrdu
+                                    ? 'کاروبار / دکان کی معلومات'
+                                    : 'Business / Shop Information',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: fontFamily,
+                                  color: AppTheme.themeColor,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
                               _buildField(
                                 controller: controller.shopNameController,
                                 label: isUrdu
@@ -231,7 +255,7 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                                 icon: PhosphorIcons.storefront(),
                                 fontFamily: fontFamily,
                               ),
-                              const Divider(height: 1),
+                              const SizedBox(height: 12),
                               _buildField(
                                 controller: controller.addressController,
                                 label: isUrdu
@@ -239,6 +263,16 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                                     : 'Shop Address (Optional)',
                                 icon: PhosphorIcons.mapPin(),
                                 fontFamily: fontFamily,
+                              ),
+                              const SizedBox(height: 12),
+                              _buildField(
+                                controller: controller.aboutController,
+                                label: isUrdu
+                                    ? 'کاروبار کی تفصیل / نوٹ (اختیاری)'
+                                    : 'About / Business Detail (Optional)',
+                                icon: PhosphorIcons.info(),
+                                fontFamily: fontFamily,
+                                maxLines: 2,
                               ),
                             ],
                           ),
@@ -264,7 +298,7 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
                 text: controller.isEditing
                     ? (isUrdu ? 'محفوظ کریں' : 'Save Profile')
                     : (isUrdu ? 'پروفائل بنائیں' : 'Create Profile'),
-                color: AppTheme.slateColor,
+                color: AppTheme.primaryColor,
                 variant: AppButtonVariant.primary,
                 size: AppButtonSize.large,
                 isFullWidth: true,
@@ -290,21 +324,57 @@ class _MasterProfileScreenState extends State<MasterProfileScreen> {
     String? Function(String?)? validator,
     int maxLines = 1,
   }) {
-    return TextFormField(
-      controller: controller,
-      readOnly: readOnly,
-      focusNode: focusNode,
-      onTap: onTap,
-      validator: validator,
-      maxLines: maxLines,
-      style: TextStyle(color: readOnly ? Colors.grey : AppTheme.darkColor),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(fontFamily: fontFamily),
-        prefixIcon: Icon(icon, color: AppTheme.themeColor),
-        border: InputBorder.none,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD1D5DB), width: 1.1),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.darkColor.withValues(alpha: 0.03),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: TextFormField(
+        controller: controller,
+        readOnly: readOnly,
+        focusNode: focusNode,
+        onTap: onTap,
+        validator: validator,
+        maxLines: maxLines,
+        style: TextStyle(
+          color: readOnly ? Colors.grey.shade600 : AppTheme.darkColor,
+          fontWeight: FontWeight.w600,
+          fontSize: 14,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          labelText: label,
+          labelStyle: TextStyle(
+            fontFamily: fontFamily,
+            color: Colors.grey.shade600,
+            fontSize: 12.5,
+          ),
+          prefixIcon: Icon(icon, color: AppTheme.themeColor, size: 20),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppTheme.themeColor, width: 1.5),
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+        ),
       ),
     );
   }

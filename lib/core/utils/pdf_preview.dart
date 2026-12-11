@@ -1,5 +1,6 @@
 // pdf_preview.dart
 import 'package:account_app/core/widgets/urdu_aware_text.dart';
+import 'package:account_app/core/widgets/screen_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -13,22 +14,24 @@ class PdfPreviewScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.maybePop(context),
+      appBar: ThemedAppBar(
+        child: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.maybePop(context),
+          ),
+          title: UrduAwareText('PDF Preview'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.share),
+              onPressed: () => _sharePdf(context),
+            ),
+            IconButton(
+              icon: const Icon(Icons.download),
+              onPressed: () => _savePdf(context),
+            ),
+          ],
         ),
-        title: UrduAwareText('PDF Preview'),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.share),
-            onPressed: () => _sharePdf(context),
-          ),
-          IconButton(
-            icon: Icon(Icons.download),
-            onPressed: () => _savePdf(context),
-          ),
-        ],
       ),
       body: PdfPreview(
         build: (format) => pdfDocument.save(),
